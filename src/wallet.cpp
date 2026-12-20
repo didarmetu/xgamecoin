@@ -1,3 +1,4 @@
+#include <algorithm>
 // Copyright (c) 2009-2010 Satoshi Nakamoto
 // Copyright (c) 2009-2012 The Bitcoin developers
 // Distributed under the MIT/X11 software license, see the accompanying
@@ -1213,7 +1214,9 @@ bool CWallet::SelectCoinsMinConf(int64_t nTargetValue, unsigned int nSpendTime, 
     vector<pair<int64_t, pair<const CWalletTx*,unsigned int> > > vValue;
     int64_t nTotalLower = 0;
 
-    random_shuffle(vCoins.begin(), vCoins.end(), GetRandInt);
+    // Shuffle coins using the existing wallet random number generator.
+    for (std::size_t i = vCoins.size(); i > 1; --i)
+        std::swap(vCoins[i - 1], vCoins[GetRand(i)]);
 
     BOOST_FOREACH(COutput output, vCoins)
     {
