@@ -1,0 +1,27 @@
+
+# Compiled objects and libraries
+*.o
+*.a
+*.P
+*.d
+
+# Generated build files
+/src/obj/
+/src/leveldb/build_config.mk
+/build-macos.log
+
+# Compiled executables
+/src/xgamecoind
+/src/xgamecoind.exe
+/xgamecoin-qt
+/xgamecoin-qt.exe
+/*.app
+
+# CMake generated files
+/CMakeCache.txt
+/CMakeFiles/
+/cmake-build-*/
+/build-modern/
+
+# macOS metadata
+.DS_Store
