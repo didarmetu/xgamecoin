@@ -25,3 +25,11 @@
 
 # macOS metadata
 .DS_Store
+
+# Qt generated files
+/.qmake.stash
+/build-macos-qt.log
+/build-modern/
+
+# Generated Qt translations
+/src/qt/locale/*.qm
