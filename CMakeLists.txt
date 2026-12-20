@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(XGamecoin LANGUAGES C CXX)
+project(XGamecoin VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -135,3 +135,18 @@ target_link_libraries(xgamecoind PRIVATE xgame_leveldb ${BOOST_LIBRARIES}
 # Prefer explicitly selected dependency headers over system-wide headers.
 set_property(TARGET xgamecoind PROPERTY NO_SYSTEM_FROM_IMPORTED TRUE)
 target_include_directories(xgamecoind BEFORE PRIVATE "${OPENSSL_INCLUDE_DIR}")
+
+# Generate current software version and Git build metadata.
+add_custom_target(xgame_build_info ALL
+    COMMAND "${CMAKE_COMMAND}"
+        "-DVERSION=${PROJECT_VERSION}"
+        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/build.h"
+        -P "${CMAKE_SOURCE_DIR}/cmake/GenerateBuildInfo.cmake"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/build.h"
+    VERBATIM
+)
+
+add_dependencies(xgamecoind xgame_build_info)
+target_include_directories(xgamecoind PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(xgamecoind PRIVATE HAVE_BUILD_INFO)
