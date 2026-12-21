@@ -255,18 +255,66 @@ jobs:
 
           PACKAGE="$RUNNER_TEMP/macos-x86_64"
           APP="$PACKAGE/XGamecoin.app"
+          MAIN="$APP/Contents/MacOS/XGamecoin-Qt"
+
+          test -f "$MAIN"
+          test -f "$APP/Contents/PlugIns/platforms/libqcocoa.dylib"
+
+          chmod -R u+w "$PACKAGE"
+
+          echo "=== Sign nested Mach-O libraries ==="
 
           while IFS= read -r -d '' binary; do
-            if file -b "$binary" | grep -q Mach-O; then
-              lipo "$binary" -verify_arch x86_64
-              codesign --force --sign - --timestamp=none "$binary"
-            fi
+            DESCRIPTION="$(file -b "$binary")"
+
+            case "$DESCRIPTION" in
+              *Mach-O*)
+                lipo "$binary" -verify_arch x86_64
+
+                if [ "$binary" = "$MAIN" ]; then
+                  continue
+                fi
+
+                echo "Signing: $binary"
+
+                codesign --force --sign - \
+                  --timestamp=none "$binary"
+
+                codesign --verify --verbose=2 "$binary"
+                ;;
+            esac
           done < <(find "$PACKAGE" -type f -print0)
 
-          codesign --force --deep --sign - --timestamp=none "$APP"
+          echo "=== Sign Qt framework bundles ==="
 
-          codesign --verify --deep --strict "$APP"
-          codesign --verify --strict "$PACKAGE/bin/xgamecoind"
+          while IFS= read -r -d '' framework; do
+            echo "Signing framework: $framework"
+
+            codesign --force --sign - \
+              --timestamp=none "$framework"
+          done < <(
+            find "$APP/Contents/Frameworks" \
+              -depth -type d -name '*.framework' -print0
+          )
+
+          echo "=== Sign main wallet executable ==="
+
+          codesign --force --sign - \
+            --timestamp=none "$MAIN"
+
+          codesign --verify --verbose=2 "$MAIN"
+
+          echo "=== Sign outer application bundle ==="
+
+          codesign --force --sign - \
+            --timestamp=none "$APP"
+
+          echo "=== Verify complete application ==="
+
+          codesign --verify --deep --strict --verbose=4 "$APP"
+
+          codesign --verify --strict --verbose=2 \
+            "$PACKAGE/bin/xgamecoind"
 
           echo "PASS: Intel standalone package signed and verified."
 
