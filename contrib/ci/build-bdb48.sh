@@ -55,6 +55,17 @@ PY
 
 cd build_unix
 
+# Enable native MinGW support for Windows builds.
+BDB_PLATFORM_FLAGS=()
+
+case "$(uname -s)" in
+    MINGW*|MSYS*|UCRT*)
+        BDB_PLATFORM_FLAGS+=(--enable-mingw)
+        ;;
+esac
+
+echo "Berkeley DB platform: $(uname -s)"
+
 CFLAGS="-O2 -Wno-error=implicit-function-declaration" \
 CXXFLAGS="-O2" \
 ../dist/configure \
@@ -63,7 +74,8 @@ CXXFLAGS="-O2" \
   --disable-shared \
   --enable-static \
   --with-pic \
-  --disable-replication
+  --disable-replication \
+  "${BDB_PLATFORM_FLAGS[@]}"
 
 JOBS="$(getconf _NPROCESSORS_ONLN)"
 
