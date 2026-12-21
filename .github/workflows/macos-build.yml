@@ -1,0 +1,129 @@
+name: macOS Universal Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Show build environment
+        run: |
+          uname -a
+          uname -m
+          xcodebuild -version
+          clang++ --version
+          brew --version
+
+      - name: Install dependencies
+        run: |
+          brew install \
+            cmake \
+            ninja \
+            boost \
+            openssl@3 \
+            qt@5 \
+            qrencode \
+            dylibbundler \
+            webp \
+            brotli
+
+      - name: Build Berkeley DB 4.8
+        run: |
+          bash contrib/ci/build-bdb48.sh \
+            "$RUNNER_TEMP/bdb48"
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+          OPENSSL="$(brew --prefix openssl@3)"
+
+          export PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig"
+
+          cmake -S . -B "$BUILD" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix qt@5);$(brew --prefix qrencode)" \
+            -DBOOST_ROOT="$(brew --prefix boost)" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL" \
+            -DBDB_ROOT="$RUNNER_TEMP/bdb48" \
+            -DBUILD_GUI=ON \
+            -DBUILD_TESTING=ON \
+            2>&1 | tee configure.log
+
+      - name: Compile daemon, wallet and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake --build "$RUNNER_TEMP/xgamecoin-build" \
+            --parallel 4 \
+            2>&1 | tee build.log
+
+      - name: Run automated regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ctest \
+            --test-dir "$RUNNER_TEMP/xgamecoin-build" \
+            --output-on-failure \
+            2>&1 | tee tests.log
+
+      - name: Verify compiled architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+
+          for binary in \
+            "$BUILD/xgamecoind" \
+            "$BUILD/XGamecoin-Qt.app/Contents/MacOS/XGamecoin-Qt"
+          do
+            test -x "$binary"
+            file "$binary"
+            lipo "$binary" -verify_arch "${{ matrix.arch }}"
+            otool -L "$binary"
+          done
+
+          cat "$BUILD/build.h"
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-macos-${{ matrix.arch }}-diagnostics
+          path: |
+            configure.log
+            build.log
+            tests.log
+          if-no-files-found: warn

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PREFIX="${1:?Berkeley DB installation prefix required}"
+WORK="$(mktemp -d)"
+
+cd "$WORK"
+
+curl --fail --location --retry 3 \
+  --output db-4.8.30.NC.tar.gz \
+  https://download.oracle.com/berkeley-db/db-4.8.30.NC.tar.gz
+
+echo "12edc0df75bf9abd7f82f821795bcee50f42cb2e5f76a6a281b85732798364ef  db-4.8.30.NC.tar.gz" \
+  | shasum -a 256 -c -
+
+tar -xzf db-4.8.30.NC.tar.gz
+cd db-4.8.30.NC
+
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path("dbinc/atomic.h")
+p.write_text(p.read_text().replace(
+    "__atomic_compare_exchange",
+    "__atomic_compare_exchange_db"
+))
+
+for name in [
+    "dbinc/atomic.h",
+    "mp/mp_region.c",
+    "mp/mp_mvcc.c",
+    "mp/mp_fget.c",
+    "mutex/mut_method.c",
+    "mutex/mut_tas.c"
+]:
+    p = Path(name)
+    p.write_text(p.read_text().replace(
+        "atomic_init", "atomic_init_db"
+    ))
+PY
+
+cd build_unix
+
+CFLAGS="-O2 -Wno-error=implicit-function-declaration" \
+CXXFLAGS="-O2" \
+../dist/configure \
+  --prefix="$PREFIX" \
+  --enable-cxx \
+  --disable-shared \
+  --enable-static \
+  --with-pic \
+  --disable-replication
+
+JOBS="$(getconf _NPROCESSORS_ONLN)"
+
+make -j"$JOBS"
+make install
+
+test -f "$PREFIX/include/db_cxx.h"
+test -f "$PREFIX/lib/libdb_cxx-4.8.a"
+
+echo "Berkeley DB 4.8 build completed."
