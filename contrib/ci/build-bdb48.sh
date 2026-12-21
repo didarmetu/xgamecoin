@@ -10,8 +10,19 @@ curl --fail --location --retry 3 \
   --output db-4.8.30.NC.tar.gz \
   https://download.oracle.com/berkeley-db/db-4.8.30.NC.tar.gz
 
-echo "12edc0df75bf9abd7f82f821795bcee50f42cb2e5f76a6a281b85732798364ef  db-4.8.30.NC.tar.gz" \
-  | shasum -a 256 -c -
+python3 - <<'CHECKSUM'
+import hashlib
+from pathlib import Path
+
+archive = Path("db-4.8.30.NC.tar.gz")
+expected = "12edc0df75bf9abd7f82f821795bcee50f42cb2e5f76a6a281b85732798364ef"
+actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+if actual != expected:
+    raise SystemExit("Berkeley DB SHA-256 verification failed")
+
+print(f"{archive}: SHA-256 OK")
+CHECKSUM
 
 tar -xzf db-4.8.30.NC.tar.gz
 cd db-4.8.30.NC

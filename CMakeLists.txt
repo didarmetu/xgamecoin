@@ -19,6 +19,20 @@ if(WIN32)
     )
 endif()
 
+# Detect native string functions before enabling legacy fallbacks.
+include(CheckCXXSymbolExists)
+
+check_cxx_symbol_exists(strlcpy "string.h" HAVE_STRLCPY)
+check_cxx_symbol_exists(strlcat "string.h" HAVE_STRLCAT)
+
+if(HAVE_STRLCPY)
+    add_compile_definitions(HAVE_STRLCPY=1)
+endif()
+
+if(HAVE_STRLCAT)
+    add_compile_definitions(HAVE_STRLCAT=1)
+endif()
+
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED)
 find_package(ZLIB REQUIRED)
