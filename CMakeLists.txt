@@ -214,3 +214,261 @@ if(BUILD_TESTING)
         --run_test=Checkpoints_tests
         --log_level=test_suite)
 endif()
+
+
+# Optional Qt graphical wallet.
+option(BUILD_GUI "Build XGamecoin graphical wallet" OFF)
+
+if(BUILD_GUI)
+    find_package(Qt5 5.15 REQUIRED COMPONENTS
+        Core Gui Widgets Network LinguistTools)
+
+    find_path(QRENCODE_INCLUDE_DIR qrencode.h REQUIRED)
+    find_library(QRENCODE_LIBRARY NAMES qrencode REQUIRED)
+
+    get_target_property(XGAME_GUI_CORE xgamecoind SOURCES)
+
+    # Core sources use ui_interface.h, which is not a generated Qt form.
+    set_source_files_properties(${XGAME_GUI_CORE}
+        PROPERTIES SKIP_AUTOUIC ON)
+
+    set_source_files_properties(
+        src/wallet.h
+        src/ui_interface.h
+        PROPERTIES SKIP_AUTOUIC ON)
+
+
+    add_executable(xgamecoin-qt
+        ${XGAME_GUI_CORE}
+        src/qt/aboutdialog.cpp
+        src/qt/addressbookpage.cpp
+        src/qt/addresstablemodel.cpp
+        src/qt/askpassphrasedialog.cpp
+        src/qt/bitcoin.cpp
+        src/qt/bitcoinaddressvalidator.cpp
+        src/qt/bitcoinamountfield.cpp
+        src/qt/bitcoingui.cpp
+        src/qt/bitcoinstrings.cpp
+        src/qt/bitcoinunits.cpp
+        src/qt/blockbrowser.cpp
+        src/qt/clientmodel.cpp
+        src/qt/coincontroldialog.cpp
+        src/qt/coincontroltreewidget.cpp
+        src/qt/csvmodelwriter.cpp
+        src/qt/editaddressdialog.cpp
+        src/qt/guiutil.cpp
+        src/qt/monitoreddatamapper.cpp
+        src/qt/notificator.cpp
+        src/qt/optionsdialog.cpp
+        src/qt/optionsmodel.cpp
+        src/qt/overviewpage.cpp
+        src/qt/qrcodedialog.cpp
+        src/qt/qtipcserver.cpp
+        src/qt/qvalidatedlineedit.cpp
+        src/qt/qvaluecombobox.cpp
+        src/qt/rpcconsole.cpp
+        src/qt/sendcoinsdialog.cpp
+        src/qt/sendcoinsentry.cpp
+        src/qt/signverifymessagedialog.cpp
+        src/qt/transactiondesc.cpp
+        src/qt/transactiondescdialog.cpp
+        src/qt/transactionfilterproxy.cpp
+        src/qt/transactionrecord.cpp
+        src/qt/transactiontablemodel.cpp
+        src/qt/transactionview.cpp
+        src/qt/walletmodel.cpp
+        src/qt/aboutdialog.h
+        src/qt/addressbookpage.h
+        src/qt/addresstablemodel.h
+        src/qt/askpassphrasedialog.h
+        src/qt/bitcoinaddressvalidator.h
+        src/qt/bitcoinamountfield.h
+        src/qt/bitcoingui.h
+        src/qt/bitcoinunits.h
+        src/qt/blockbrowser.h
+        src/qt/clientmodel.h
+        src/qt/coincontroldialog.h
+        src/qt/coincontroltreewidget.h
+        src/qt/csvmodelwriter.h
+        src/qt/editaddressdialog.h
+        src/qt/guiconstants.h
+        src/qt/guiutil.h
+        src/qt/monitoreddatamapper.h
+        src/qt/notificator.h
+        src/qt/optionsdialog.h
+        src/qt/optionsmodel.h
+        src/qt/overviewpage.h
+        src/qt/qrcodedialog.h
+        src/qt/qtipcserver.h
+        src/qt/qvalidatedlineedit.h
+        src/qt/qvaluecombobox.h
+        src/qt/rpcconsole.h
+        src/qt/sendcoinsdialog.h
+        src/qt/sendcoinsentry.h
+        src/qt/signverifymessagedialog.h
+        src/qt/transactiondesc.h
+        src/qt/transactiondescdialog.h
+        src/qt/transactionfilterproxy.h
+        src/qt/transactionrecord.h
+        src/qt/transactiontablemodel.h
+        src/qt/transactionview.h
+        src/qt/walletmodel.h
+        src/qt/forms/aboutdialog.ui
+        src/qt/forms/addressbookpage.ui
+        src/qt/forms/askpassphrasedialog.ui
+        src/qt/forms/blockbrowser.ui
+        src/qt/forms/coincontroldialog.ui
+        src/qt/forms/editaddressdialog.ui
+        src/qt/forms/optionsdialog.ui
+        src/qt/forms/overviewpage.ui
+        src/qt/forms/qrcodedialog.ui
+        src/qt/forms/rpcconsole.ui
+        src/qt/forms/sendcoinsdialog.ui
+        src/qt/forms/sendcoinsentry.ui
+        src/qt/forms/signverifymessagedialog.ui
+        src/qt/forms/transactiondescdialog.ui
+    )
+
+    set_target_properties(xgamecoin-qt PROPERTIES
+        AUTOMOC ON
+        AUTOUIC OFF
+        AUTORCC ON
+        AUTOUIC_SEARCH_PATHS "${CMAKE_SOURCE_DIR}/src/qt/forms"
+    )
+
+    # Explicit UI generation avoids ui_interface.h conflicts.
+    qt5_wrap_ui(XGAME_UI_HEADERS
+        src/qt/forms/aboutdialog.ui
+        src/qt/forms/addressbookpage.ui
+        src/qt/forms/askpassphrasedialog.ui
+        src/qt/forms/blockbrowser.ui
+        src/qt/forms/coincontroldialog.ui
+        src/qt/forms/editaddressdialog.ui
+        src/qt/forms/optionsdialog.ui
+        src/qt/forms/overviewpage.ui
+        src/qt/forms/qrcodedialog.ui
+        src/qt/forms/rpcconsole.ui
+        src/qt/forms/sendcoinsdialog.ui
+        src/qt/forms/sendcoinsentry.ui
+        src/qt/forms/signverifymessagedialog.ui
+        src/qt/forms/transactiondescdialog.ui
+    )
+
+    target_sources(xgamecoin-qt PRIVATE ${XGAME_UI_HEADERS})
+
+    target_include_directories(xgamecoin-qt PRIVATE
+        src
+        src/json
+        src/qt
+        "${BOOST_HEADERS}"
+        "${BDB_INCLUDE_DIR}"
+        "${QRENCODE_INCLUDE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+
+    target_compile_definitions(xgamecoin-qt PRIVATE
+        QT_GUI
+        BOOST_THREAD_USE_LIB
+        BOOST_SPIRIT_THREADSAFE
+        QT_DISABLE_DEPRECATED_BEFORE=0
+        USE_QRCODE
+        HAVE_BUILD_INFO
+    )
+
+    target_link_libraries(xgamecoin-qt PRIVATE
+        xgame_leveldb
+        ${BOOST_LIBRARIES}
+        "${BDB_LIBRARY}"
+        "${QRENCODE_LIBRARY}"
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ZLIB::ZLIB
+        Threads::Threads
+        Qt5::Core
+        Qt5::Gui
+        Qt5::Widgets
+        Qt5::Network
+        ${CMAKE_DL_LIBS}
+    )
+
+    set_property(TARGET xgamecoin-qt
+        PROPERTY NO_SYSTEM_FROM_IMPORTED TRUE)
+
+    target_include_directories(xgamecoin-qt BEFORE PRIVATE
+        "${OPENSSL_INCLUDE_DIR}")
+
+    add_dependencies(xgamecoin-qt xgame_build_info)
+
+    # Generate translations outside the source tree.
+    file(GLOB XGAME_TS_FILES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/qt/locale/bitcoin_*.ts")
+
+    set(XGAME_RESOURCE_DIR
+        "${CMAKE_CURRENT_BINARY_DIR}/qt-resources")
+
+    file(MAKE_DIRECTORY "${XGAME_RESOURCE_DIR}/locale")
+
+    set_source_files_properties(${XGAME_TS_FILES} PROPERTIES
+        OUTPUT_LOCATION "${XGAME_RESOURCE_DIR}/locale")
+
+    qt5_add_translation(XGAME_QM_FILES ${XGAME_TS_FILES})
+
+    add_custom_target(xgame_translations
+        DEPENDS ${XGAME_QM_FILES})
+
+    # Preserve resource aliases while using build-directory translations.
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/qt/bitcoin.qrc"
+        XGAME_QRC_CONTENT)
+
+    string(REPLACE
+        ">res/"
+        ">${CMAKE_CURRENT_SOURCE_DIR}/src/qt/res/"
+        XGAME_QRC_CONTENT "${XGAME_QRC_CONTENT}")
+
+    file(WRITE "${XGAME_RESOURCE_DIR}/bitcoin.qrc"
+        "${XGAME_QRC_CONTENT}")
+
+    target_sources(xgamecoin-qt PRIVATE
+        "${XGAME_RESOURCE_DIR}/bitcoin.qrc")
+
+    add_dependencies(xgamecoin-qt xgame_translations)
+
+
+    if(APPLE)
+        enable_language(OBJCXX)
+
+        target_sources(xgamecoin-qt PRIVATE
+            src/qt/macdockiconhandler.h
+            src/qt/macdockiconhandler.mm
+        )
+
+        target_compile_definitions(xgamecoin-qt PRIVATE
+            MAC_OSX MSG_NOSIGNAL=0)
+
+        target_link_libraries(xgamecoin-qt PRIVATE
+            "-framework Foundation"
+            "-framework ApplicationServices"
+            "-framework AppKit"
+        )
+
+        set(XGAME_MAC_ICON
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/qt/res/icons/bitcoin.icns")
+
+        set_source_files_properties("${XGAME_MAC_ICON}"
+            PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+
+        target_sources(xgamecoin-qt PRIVATE "${XGAME_MAC_ICON}")
+
+        set_target_properties(xgamecoin-qt PROPERTIES
+            MACOSX_BUNDLE_ICON_FILE "bitcoin.icns"
+            MACOSX_BUNDLE TRUE
+            OUTPUT_NAME "XGamecoin-Qt"
+            MACOSX_BUNDLE_BUNDLE_NAME "XGamecoin"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "org.xgamecoin.wallet"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        )
+    elseif(UNIX)
+        target_compile_definitions(xgamecoin-qt PRIVATE LINUX)
+    endif()
+endif()
