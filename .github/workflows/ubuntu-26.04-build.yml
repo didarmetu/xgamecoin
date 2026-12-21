@@ -143,7 +143,7 @@ jobs:
           docker run --rm             -v "$GITHUB_WORKSPACE/dist:/dist:ro"             ubuntu:26.04             bash -ec '
               apt-get update
 
-              apt-get install -y --no-install-recommends                 libgl1 libegl1 libglx0 libgbm1                 libdrm2 ca-certificates
+              apt-get install -y --no-install-recommends                 libgl1 libegl1 libglx0 libgbm1                 libdrm2 ca-certificates libx11-6 libx11-xcb1 libxext6 libxau6 libxdmcp6 libxcb1
 
               mkdir -p /tmp/wallet-test
               cd /tmp/wallet-test

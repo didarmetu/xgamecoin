@@ -43,6 +43,7 @@ if not deploy:
 subprocess.check_call([
     deploy,
     "--release",
+    "--no-angle",
     "--no-translations",
     str(package / "xgamecoin-qt.exe")
 ])

@@ -38,7 +38,13 @@ def native_library(name):
         "libGLX_mesa.so.",
         "libEGL_mesa.so.",
         "libdrm.so.",
-        "libgbm.so."
+        "libgbm.so.",
+        "libX11.so.",
+        "libX11-xcb.so.",
+        "libXext.so.",
+        "libXau.so.",
+        "libXdmcp.so.",
+        "libxcb.so."
     )):
         return True
 
