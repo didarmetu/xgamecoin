@@ -37,7 +37,7 @@ do
     tar -xf "$ARCHIVE"
 done
 
-export MACOSX_DEPLOYMENT_TARGET=15.0
+export MACOSX_DEPLOYMENT_TARGET=12.0
 
 JOBS="$(sysctl -n hw.logicalcpu)"
 
@@ -70,7 +70,7 @@ PNG_PATCH
 
 
 ./configure \
-    QMAKE_MACOSX_DEPLOYMENT_TARGET=15.0 \
+    QMAKE_MACOSX_DEPLOYMENT_TARGET=12.0 \
     -prefix "$PREFIX" \
     -opensource \
     -confirm-license \
