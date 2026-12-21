@@ -56,19 +56,19 @@ PY
 cd build_unix
 
 # Enable native MinGW support for Windows builds.
-BDB_PLATFORM_FLAGS=()
+set --
 
 COMPILER_TARGET="$("${CC:-gcc}" -dumpmachine)"
 
 case "$COMPILER_TARGET" in
     *mingw*)
-        BDB_PLATFORM_FLAGS+=(--enable-mingw)
+        set -- "$@" --enable-mingw
         ;;
 esac
 
 echo "Berkeley DB platform: $(uname -s)"
 echo "Compiler target: $COMPILER_TARGET"
-echo "Berkeley DB platform flags: ${BDB_PLATFORM_FLAGS[*]}"
+echo "Berkeley DB platform flags: $*"
 
 CFLAGS="-O2 -Wno-error=implicit-function-declaration" \
 CXXFLAGS="-O2" \
@@ -79,7 +79,7 @@ CXXFLAGS="-O2" \
   --enable-static \
   --with-pic \
   --disable-replication \
-  "${BDB_PLATFORM_FLAGS[@]}"
+  "$@"
 
 JOBS="$(getconf _NPROCESSORS_ONLN)"
 
