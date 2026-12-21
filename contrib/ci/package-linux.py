@@ -44,7 +44,9 @@ def native_library(name):
         "libXext.so.",
         "libXau.so.",
         "libXdmcp.so.",
-        "libxcb.so."
+        "libxcb.so.",
+        "libbsd.so.",
+        "libmd.so."
     )):
         return True
 
