@@ -3,14 +3,8 @@ name: Windows 11 x86_64 Build
 on:
   workflow_dispatch:
   push:
-    branches:
-      - feature/modern-cross-platform-build
-    paths:
-      - '.github/workflows/windows-build.yml'
-      - 'contrib/ci/build-bdb48.sh'
-      - 'contrib/ci/package-windows.py'
-      - 'CMakeLists.txt'
-      - 'src/**'
+    tags:
+      - 'v*'
 
 permissions:
   contents: read

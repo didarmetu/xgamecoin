@@ -3,14 +3,8 @@ name: Ubuntu 26.04 Build
 on:
   workflow_dispatch:
   push:
-    branches:
-      - feature/modern-cross-platform-build
-    paths:
-      - '.github/workflows/ubuntu-26.04-build.yml'
-      - 'contrib/ci/build-bdb48.sh'
-      - 'contrib/ci/package-linux.py'
-      - 'CMakeLists.txt'
-      - 'src/**'
+    tags:
+      - 'v*'
 
 permissions:
   contents: read

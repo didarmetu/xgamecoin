@@ -3,18 +3,8 @@ name: macOS Intel x86_64 Build
 on:
   workflow_dispatch:
   push:
-    branches:
-      - feature/modern-cross-platform-build
-    paths:
-      - '.github/workflows/macos-build.yml'
-      - 'contrib/ci/build-bdb48.sh'
-      - 'contrib/ci/build-boost-macos.sh'
-      - 'contrib/ci/build-qt5-macos.sh'
-      - 'contrib/ci/package-macos.sh'
-      - 'contrib/ci/fix-macos-runtime.py'
-      - 'contrib/ci/merge-macos-universal.py'
-      - 'CMakeLists.txt'
-      - 'src/**'
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
