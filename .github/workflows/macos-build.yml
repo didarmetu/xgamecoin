@@ -7,7 +7,12 @@ on:
       - feature/modern-cross-platform-build
     paths:
       - '.github/workflows/macos-build.yml'
-      - 'contrib/ci/**'
+      - 'contrib/ci/build-bdb48.sh'
+      - 'contrib/ci/build-boost-macos.sh'
+      - 'contrib/ci/build-qt5-macos.sh'
+      - 'contrib/ci/package-macos.sh'
+      - 'contrib/ci/fix-macos-runtime.py'
+      - 'contrib/ci/merge-macos-universal.py'
       - 'CMakeLists.txt'
       - 'src/**'
 

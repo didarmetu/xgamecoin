@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/ubuntu-26.04-build.yml'
       - 'contrib/ci/build-bdb48.sh'
+      - 'contrib/ci/package-linux.py'
       - 'CMakeLists.txt'
       - 'src/**'
 
@@ -118,6 +119,62 @@ jobs:
 
           cat "$BUILD/build.h"
 
+      - name: Create standalone Ubuntu package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="XGamecoin-1.1.0-Ubuntu-26.04-x86_64"
+
+          python3 contrib/ci/package-linux.py "$RUNNER_TEMP/xgamecoin-build" "$PACKAGE" 2>&1 | tee package.log
+
+          mkdir -p dist
+
+          tar -czf "dist/$PACKAGE.tar.gz" "$PACKAGE"
+
+          cd dist
+          sha256sum "$PACKAGE.tar.gz" > "$PACKAGE.tar.gz.sha256"
+
+      - name: Test package in clean Ubuntu container
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm             -v "$GITHUB_WORKSPACE/dist:/dist:ro"             ubuntu:26.04             bash -ec '
+              apt-get update
+
+              apt-get install -y --no-install-recommends                 libgl1 libegl1 libglx0 libgbm1                 libdrm2 ca-certificates
+
+              mkdir -p /tmp/wallet-test
+              cd /tmp/wallet-test
+
+              tar -xzf /dist/*.tar.gz
+
+              cd XGamecoin-*
+
+              for binary in bin/xgamecoind bin/xgamecoin-qt
+              do
+                REPORT="$(ldd "$binary")"
+                echo "$REPORT"
+
+                if grep -q "not found" <<< "$REPORT"; then
+                  exit 1
+                fi
+              done
+
+              echo "PASS: Clean-container dependency check."
+            ' 2>&1 | tee runtime-test.log
+
+      - name: Upload standalone Ubuntu package
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-Ubuntu-26.04-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+            XGamecoin-1.1.0-Ubuntu-26.04-x86_64/runtime-libraries.txt
+          if-no-files-found: error
+
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v6
@@ -128,4 +185,6 @@ jobs:
             configure.log
             build.log
             tests.log
+            package.log
+            runtime-test.log
           if-no-files-found: warn
