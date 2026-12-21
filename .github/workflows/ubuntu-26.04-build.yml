@@ -1,0 +1,129 @@
+name: Ubuntu 26.04 Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/modern-cross-platform-build
+    paths:
+      - '.github/workflows/ubuntu-26.04-build.yml'
+      - 'contrib/ci/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Ubuntu 26.04 x86_64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Show build environment
+        run: |
+          cat /etc/os-release
+          uname -a
+          gcc --version
+          g++ --version
+          cmake --version
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            curl \
+            file \
+            python3 \
+            patchelf \
+            libssl-dev \
+            zlib1g-dev \
+            libboost-system-dev \
+            libboost-filesystem-dev \
+            libboost-program-options-dev \
+            libboost-thread-dev \
+            libboost-chrono-dev \
+            libboost-test-dev \
+            qtbase5-dev \
+            qttools5-dev \
+            qttools5-dev-tools \
+            libqrencode-dev
+
+      - name: Build Berkeley DB 4.8
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-bdb48.sh \
+            "$RUNNER_TEMP/bdb48" \
+            2>&1 | tee bdb-build.log
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake -S . -B "$RUNNER_TEMP/xgamecoin-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBDB_ROOT="$RUNNER_TEMP/bdb48" \
+            -DBUILD_GUI=ON \
+            -DBUILD_TESTING=ON \
+            2>&1 | tee configure.log
+
+      - name: Compile daemon, wallet and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake --build "$RUNNER_TEMP/xgamecoin-build" \
+            --parallel 4 \
+            2>&1 | tee build.log
+
+      - name: Run regression tests
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+
+          ctest --test-dir "$RUNNER_TEMP/xgamecoin-build" \
+            --output-on-failure \
+            2>&1 | tee tests.log
+
+      - name: Verify executables
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+
+          for binary in \
+            "$BUILD/xgamecoind" \
+            "$BUILD/xgamecoin-qt"
+          do
+            test -x "$binary"
+            file "$binary"
+            ldd "$binary"
+          done
+
+          cat "$BUILD/build.h"
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-ubuntu-26.04-diagnostics
+          path: |
+            bdb-build.log
+            configure.log
+            build.log
+            tests.log
+          if-no-files-found: warn
