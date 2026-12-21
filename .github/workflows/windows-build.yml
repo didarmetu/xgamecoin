@@ -124,7 +124,6 @@ jobs:
 
           $package = Join-Path $env:GITHUB_WORKSPACE "XGamecoin-1.1.0-Windows-11-x86_64"
 
-          # Remove MSYS2 and compiler directories from PATH.
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 
           Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
@@ -135,32 +134,104 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP "xgamecoin-runtime-test"
           New-Item -ItemType Directory -Force -Path $data | Out-Null
 
-          foreach ($name in @("xgamecoind.exe", "xgamecoin-qt.exe")) {
-              $binary = Join-Path $package $name
+          # Test the daemon's noninteractive help output.
+          $daemon = Join-Path $package "xgamecoind.exe"
 
-              $stdout = Join-Path $env:GITHUB_WORKSPACE "$name.stdout.log"
-              $stderr = Join-Path $env:GITHUB_WORKSPACE "$name.stderr.log"
+          $stdout = Join-Path $env:GITHUB_WORKSPACE "xgamecoind.exe.stdout.log"
+          $stderr = Join-Path $env:GITHUB_WORKSPACE "xgamecoind.exe.stderr.log"
 
-              $process = Start-Process `
-                  -FilePath $binary `
-                  -ArgumentList @("-?", "-datadir=`"$data`"") `
-                  -WorkingDirectory $package `
-                  -RedirectStandardOutput $stdout `
-                  -RedirectStandardError $stderr `
-                  -PassThru
+          $process = Start-Process `
+              -FilePath $daemon `
+              -ArgumentList @("-?", "-datadir=`"$data`"") `
+              -WorkingDirectory $package `
+              -RedirectStandardOutput $stdout `
+              -RedirectStandardError $stderr `
+              -PassThru
 
-              if (-not $process.WaitForExit(30000)) {
-                  $process.Kill()
-                  throw "Runtime test timed out: $name"
+          if (-not $process.WaitForExit(30000)) {
+              $process.Kill()
+              throw "Daemon runtime test timed out"
+          }
+
+          Get-Content $stdout, $stderr
+
+          if ($process.ExitCode -notin @(0, 1)) {
+              throw "Daemon runtime test failed"
+          }
+
+          if (-not (Select-String -Path $stdout -Pattern "Usage|Options" -Quiet)) {
+              throw "Expected daemon help output was not found"
+          }
+
+          Write-Host "PASS: Daemon loaded without MSYS2 PATH"
+
+          # Launch the graphical wallet with isolated test data.
+          $gui = Join-Path $package "xgamecoin-qt.exe"
+
+          $stdout = Join-Path $env:GITHUB_WORKSPACE "xgamecoin-qt.exe.stdout.log"
+          $stderr = Join-Path $env:GITHUB_WORKSPACE "xgamecoin-qt.exe.stderr.log"
+
+          $arguments = @(
+              "-datadir=`"$data`"",
+              "-staking=0",
+              "-listen=0",
+              "-dnsseed=0",
+              "-discover=0",
+              "-irc=0",
+              "-upnp=0",
+              "-connect=127.0.0.1:1",
+              "-server=0",
+              "-splash=0"
+          )
+
+          $process = Start-Process `
+              -FilePath $gui `
+              -ArgumentList $arguments `
+              -WorkingDirectory $package `
+              -RedirectStandardOutput $stdout `
+              -RedirectStandardError $stderr `
+              -PassThru
+
+          try {
+              $ready = $false
+
+              for ($i = 0; $i -lt 60; $i++) {
+                  Start-Sleep -Seconds 1
+                  $process.Refresh()
+
+                  if ($process.HasExited) {
+                      throw "GUI exited unexpectedly: $($process.ExitCode)"
+                  }
+
+                  if ($process.MainWindowHandle -ne 0 -and
+                      $process.Responding -and
+                      $process.MainWindowTitle -match "XGamecoin") {
+
+                      Write-Host "Window: $($process.MainWindowTitle)"
+                      $ready = $true
+                      break
+                  }
               }
 
-              Get-Content $stdout, $stderr
-
-              if ($process.ExitCode -notin @(0, 1)) {
-                  throw "Runtime test failed: $name ($($process.ExitCode))"
+              if (-not $ready) {
+                  throw "GUI did not create a responsive window"
               }
 
-              Write-Host "PASS: $name loaded without MSYS2 PATH"
+              Write-Host "PASS: Native Windows GUI window detected"
+          }
+          finally {
+              $process.Refresh()
+
+              if (-not $process.HasExited) {
+                  $null = $process.CloseMainWindow()
+
+                  if (-not $process.WaitForExit(15000)) {
+                      $process.Kill()
+                      $process.WaitForExit()
+                  }
+              }
+
+              Get-Content $stdout, $stderr -ErrorAction SilentlyContinue
           }
 
       - name: Create ZIP and SHA-256 checksum
