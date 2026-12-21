@@ -47,7 +47,30 @@ echo "Parallel jobs: $JOBS"
 
 cd "$WORK/qtbase-everywhere-src-$VERSION"
 
+# Modern macOS SDKs no longer provide the legacy fp.h header.
+python3 - <<'PNG_PATCH'
+from pathlib import Path
+import re
+
+p = Path("src/3rdparty/libpng/pngpriv.h")
+s = p.read_text()
+
+s, count = re.subn(
+    r'(#\s*include\s*)<fp\.h>',
+    r'\1<math.h>',
+    s
+)
+
+if count != 1:
+    raise SystemExit("Unexpected libpng floating-point header layout")
+
+p.write_text(s)
+print("Patched bundled libpng for modern macOS SDKs.")
+PNG_PATCH
+
+
 ./configure \
+    QMAKE_MACOSX_DEPLOYMENT_TARGET=15.0 \
     -prefix "$PREFIX" \
     -opensource \
     -confirm-license \
