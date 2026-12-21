@@ -1,4 +1,4 @@
-name: macOS Universal Build
+name: macOS Intel x86_64 Build
 
 on:
   workflow_dispatch:
@@ -31,8 +31,6 @@ jobs:
         include:
           - arch: x86_64
             runner: macos-15-intel
-          - arch: arm64
-            runner: macos-15
 
     env:
       MACOSX_DEPLOYMENT_TARGET: "15.0"
@@ -250,6 +248,98 @@ jobs:
           path: macos-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
+      - name: Sign and verify Intel standalone package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="$RUNNER_TEMP/macos-x86_64"
+          APP="$PACKAGE/XGamecoin.app"
+
+          while IFS= read -r -d '' binary; do
+            if file -b "$binary" | grep -q Mach-O; then
+              lipo "$binary" -verify_arch x86_64
+              codesign --force --sign - --timestamp=none "$binary"
+            fi
+          done < <(find "$PACKAGE" -type f -print0)
+
+          codesign --force --deep --sign - --timestamp=none "$APP"
+
+          codesign --verify --deep --strict "$APP"
+          codesign --verify --strict "$PACKAGE/bin/xgamecoind"
+
+          echo "PASS: Intel standalone package signed and verified."
+
+      - name: Create Intel DMG and ZIP packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="$RUNNER_TEMP/macos-x86_64"
+          APP="$PACKAGE/XGamecoin.app"
+
+          NAME="XGamecoin-1.1.0-macOS-x86_64"
+
+          mkdir -p dist "$RUNNER_TEMP/dmg-root"
+
+          ditto "$APP" "$RUNNER_TEMP/dmg-root/XGamecoin.app"
+
+          ln -s /Applications "$RUNNER_TEMP/dmg-root/Applications"
+
+          hdiutil create \
+            -volname "XGamecoin" \
+            -srcfolder "$RUNNER_TEMP/dmg-root" \
+            -format UDZO \
+            -ov \
+            "dist/$NAME.dmg"
+
+          hdiutil verify "dist/$NAME.dmg"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP" "dist/$NAME.app.zip"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$PACKAGE" "dist/$NAME-full.zip"
+
+          cd dist
+
+          for archive in *.dmg *.zip
+          do
+            shasum -a 256 "$archive" > "$archive.sha256"
+          done
+
+          shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
+
+          cat SHA256SUMS.txt
+
+      - name: Upload Intel DMG
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-macOS-x86_64-DMG
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
+      - name: Upload Intel APP ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-macOS-x86_64-APP
+          path: |
+            dist/*.app.zip
+            dist/*.app.zip.sha256
+          if-no-files-found: error
+
+      - name: Upload complete Intel distribution
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-macOS-x86_64-Full
+          path: |
+            dist/*-full.zip
+            dist/*-full.zip.sha256
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v6
@@ -263,129 +353,3 @@ jobs:
             build.log
             tests.log
           if-no-files-found: warn
-
-  universal:
-    name: Create Universal macOS distribution
-    needs: build
-    runs-on: macos-15
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v5
-
-      - name: Download ARM64 package
-        uses: actions/download-artifact@v6
-        with:
-          name: xgamecoin-native-arm64
-          path: native/arm64
-
-      - name: Download Intel package
-        uses: actions/download-artifact@v6
-        with:
-          name: xgamecoin-native-x86_64
-          path: native/x86_64
-
-      - name: Merge Universal application
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p extracted/arm64 extracted/x86_64
-
-          tar -xzf native/arm64/macos-arm64.tar.gz \
-            -C extracted/arm64
-
-          tar -xzf native/x86_64/macos-x86_64.tar.gz \
-            -C extracted/x86_64
-
-          test "$(cat extracted/arm64/SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
-
-          python3 contrib/ci/merge-macos-universal.py \
-            extracted/arm64 \
-            extracted/x86_64 \
-            XGamecoin-macOS-universal
-
-      - name: Sign and verify Universal binaries
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PACKAGE="XGamecoin-macOS-universal"
-          APP="$PACKAGE/XGamecoin.app"
-
-          while IFS= read -r -d '' binary; do
-            if file -b "$binary" | grep -q Mach-O; then
-              lipo "$binary" -verify_arch arm64 x86_64
-              codesign --force --sign - --timestamp=none "$binary"
-            fi
-          done < <(find "$PACKAGE" -type f -print0)
-
-          codesign --force --deep --sign - --timestamp=none "$APP"
-          codesign --verify --deep --strict "$APP"
-
-          codesign --verify --strict "$PACKAGE/bin/xgamecoind"
-
-      - name: Create DMG and ZIP packages
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PACKAGE="XGamecoin-macOS-universal"
-          APP="$PACKAGE/XGamecoin.app"
-
-          mkdir -p dist "$RUNNER_TEMP/dmg-root"
-
-          ditto "$APP" "$RUNNER_TEMP/dmg-root/XGamecoin.app"
-          ln -s /Applications "$RUNNER_TEMP/dmg-root/Applications"
-
-          hdiutil create \
-            -volname "XGamecoin" \
-            -srcfolder "$RUNNER_TEMP/dmg-root" \
-            -format UDZO \
-            -ov \
-            dist/XGamecoin.dmg
-
-          hdiutil verify dist/XGamecoin.dmg
-
-          ditto -c -k --sequesterRsrc --keepParent \
-            "$APP" dist/XGamecoin.app.zip
-
-          ditto -c -k --sequesterRsrc --keepParent \
-            "$PACKAGE" dist/XGamecoin-1.1.0-macOS-universal.zip
-
-          cd dist
-          shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
-          shasum -a 256 XGamecoin.dmg > XGamecoin.dmg.sha256
-          shasum -a 256 XGamecoin.app.zip > XGamecoin.app.zip.sha256
-          shasum -a 256 XGamecoin-1.1.0-macOS-universal.zip > XGamecoin-1.1.0-macOS-universal.zip.sha256
-
-          cat SHA256SUMS.txt
-
-      - name: Upload Universal DMG
-        uses: actions/upload-artifact@v6
-        with:
-          name: XGamecoin-macOS-Universal-DMG
-          path: |
-            dist/XGamecoin.dmg
-            dist/XGamecoin.dmg.sha256
-          if-no-files-found: error
-
-      - name: Upload Universal APP ZIP
-        uses: actions/upload-artifact@v6
-        with:
-          name: XGamecoin-macOS-Universal-APP
-          path: |
-            dist/XGamecoin.app.zip
-            dist/XGamecoin.app.zip.sha256
-          if-no-files-found: error
-
-      - name: Upload complete Universal distribution
-        uses: actions/upload-artifact@v6
-        with:
-          name: XGamecoin-macOS-Universal-Full
-          path: |
-            dist/XGamecoin-1.1.0-macOS-universal.zip
-            dist/XGamecoin-1.1.0-macOS-universal.zip.sha256
-            dist/SHA256SUMS.txt
-          if-no-files-found: error
