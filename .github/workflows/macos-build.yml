@@ -32,6 +32,9 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "15.0"
       HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_UPGRADE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
 
     steps:
       - name: Checkout source
@@ -48,19 +51,35 @@ jobs:
           brew --version
 
       - name: Install dependencies
+        timeout-minutes: 25
+        shell: bash
         run: |
-          brew install \
-            cmake \
-            ninja \
-            boost \
-            openssl@3 \
-            qt@5 \
-            qrencode \
-            dylibbundler \
-            webp \
-            brotli
+          set -euo pipefail
+
+          for formula in cmake ninja boost openssl@3 qt@5 qrencode
+          do
+            if brew list --versions "$formula" | grep -q .
+            then
+              echo "Already installed: $formula"
+            else
+              echo "Installing: $formula"
+              brew install "$formula"
+            fi
+          done
+
+          cmake --version
+          ninja --version
+          brew list --versions boost openssl@3 qt@5 qrencode
+
+      - name: Cache Berkeley DB 4.8
+        id: bdb-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bdb48
+          key: bdb48-macos15-${{ matrix.arch }}-${{ hashFiles('contrib/ci/build-bdb48.sh') }}
 
       - name: Build Berkeley DB 4.8
+        if: steps.bdb-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -128,6 +147,23 @@ jobs:
           done
 
           cat "$BUILD/build.h"
+
+      - name: Archive compiled applications
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+          mkdir -p artifacts
+
+          tar -czf "artifacts/xgamecoin-macos-${{ matrix.arch }}-build.tar.gz" -C "$BUILD" xgamecoind XGamecoin-Qt.app build.h
+
+      - name: Upload compiled applications
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-macos-${{ matrix.arch }}-build
+          path: artifacts/*.tar.gz
+          if-no-files-found: error
 
       - name: Upload diagnostics
         if: always()
