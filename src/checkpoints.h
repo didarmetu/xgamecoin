@@ -37,6 +37,9 @@ namespace Checkpoints
     // Returns true if block passes checkpoint checks
     bool CheckHardened(int nHeight, const uint256& hash);
 
+    // Verify all hardened checkpoints reached by a candidate chain.
+    bool CheckHardenedChain(const CBlockIndex* pindex);
+
     // Return conservative estimate of total number of blocks, 0 if unknown
     int GetTotalBlocksEstimate();
 

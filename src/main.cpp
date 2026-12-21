@@ -1411,16 +1411,11 @@ bool CTransaction::ConnectInputs(CTxDB& txdb, MapPrevTx inputs, map<uint256, CTx
             if (!txindex.vSpent[prevout.n].IsNull())
                 return fMiner ? false : error("ConnectInputs() : %s prev tx already used at %s", GetHash().ToString().substr(0,10).c_str(), txindex.vSpent[prevout.n].ToString().c_str());
 
-            // Skip ECDSA signature verification when connecting blocks (fBlock=true)
-            // before the last blockchain checkpoint. This is safe because block merkle hashes are
-            // still computed and checked, and any change will be caught at the next checkpoint.
-            if (!(fBlock && (nBestHeight < Checkpoints::GetTotalBlocksEstimate())))
+            // Verify transaction signatures at all block heights.
+            // Hardened checkpoints must not bypass signature validation.
+            if (!VerifySignature(txPrev, *this, i, 0))
             {
-                // Verify signature
-                if (!VerifySignature(txPrev, *this, i, 0))
-                {
-                    return DoS(100,error("ConnectInputs() : %s VerifySignature failed", GetHash().ToString().substr(0,10).c_str()));
-                }
+                return DoS(100,error("ConnectInputs() : %s VerifySignature failed", GetHash().ToString().substr(0,10).c_str()));
             }
 
             // Mark outpoints as spent
@@ -1661,11 +1656,10 @@ bool static Reorganize(CTxDB& txdb, CBlockIndex* pindexNew)
         if (!block.DisconnectBlock(txdb, pindex))
             return error("Reorganize() : DisconnectBlock %s failed", pindex->GetBlockHash().ToString().substr(0,20).c_str());
 
-        // Queue memory transactions to resurrect.
-        // We only do this for blocks after the last checkpoint (reorganisation before that
-        // point should only happen with -reindex/-loadblock, or a misbehaving peer.
+        // Restore disconnected ordinary transactions to the mempool.
+        // Hardened checkpoint estimates must not change this behavior.
         BOOST_REVERSE_FOREACH(const CTransaction& tx, block.vtx)
-            if (!(tx.IsCoinBase() || tx.IsCoinStake()) && pindex->nHeight > Checkpoints::GetTotalBlocksEstimate())
+            if (!(tx.IsCoinBase() || tx.IsCoinStake()) && pindex->nHeight > 0)
                 vResurrect.push_front(tx);
     }
 
@@ -1748,6 +1742,16 @@ bool CBlock::SetBestChainInner(CTxDB& txdb, CBlockIndex *pindexNew)
 bool CBlock::SetBestChain(CTxDB& txdb, CBlockIndex* pindexNew)
 {
     uint256 hash = GetHash();
+
+    if (!pindexNew ||
+        !Checkpoints::CheckHardened(pindexNew->nHeight, hash))
+        return error("SetBestChain(): hardened checkpoint mismatch");
+
+    // Normal extensions inherit the verified active chain.
+    // Competing branches must satisfy all reached checkpoints.
+    if (pindexNew->pprev != pindexBest &&
+        !Checkpoints::CheckHardenedChain(pindexNew))
+        return error("SetBestChain(): hardened checkpoint ancestry mismatch");
 
     if (!txdb.TxnBegin())
         return error("SetBestChain() : TxnBegin failed");

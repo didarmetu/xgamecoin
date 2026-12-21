@@ -450,6 +450,12 @@ bool CTxDB::LoadBlockIndex()
     if (!mapBlockIndex.count(hashBestChain))
         return error("CTxDB::LoadBlockIndex() : hashBestChain not found in the block index");
     pindexBest = mapBlockIndex[hashBestChain];
+
+    // Verify hardened checkpoints against the loaded active chain.
+    if (!Checkpoints::CheckHardenedChain(pindexBest))
+        return error("LoadBlockIndex(): hardened checkpoint verification failed");
+
+    printf("Hardened checkpoint ancestry verification passed\n");
     nBestHeight = pindexBest->nHeight;
     nBestChainTrust = pindexBest->nChainTrust;
 

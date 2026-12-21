@@ -150,3 +150,67 @@ add_custom_target(xgame_build_info ALL
 add_dependencies(xgamecoind xgame_build_info)
 target_include_directories(xgamecoind PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(xgamecoind PRIVATE HAVE_BUILD_INFO)
+
+
+# Automated regression tests.
+include(CTest)
+
+if(BUILD_TESTING)
+    find_library(BOOST_UNIT_TEST_LIBRARY
+        NAMES boost_unit_test_framework-mt boost_unit_test_framework
+        HINTS "${BOOST_ROOT}/lib"
+        REQUIRED
+    )
+
+    get_target_property(XGAME_TEST_SOURCES xgamecoind SOURCES)
+    list(REMOVE_ITEM XGAME_TEST_SOURCES src/init.cpp)
+
+    add_executable(xgamecoin_tests
+        ${XGAME_TEST_SOURCES}
+        src/test/test_bitcoin.cpp
+        src/test/Checkpoints_tests.cpp
+    )
+
+    target_include_directories(xgamecoin_tests PRIVATE
+        src
+        "${BOOST_HEADERS}"
+        "${BDB_INCLUDE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+
+    target_compile_definitions(xgamecoin_tests PRIVATE
+        BOOST_SPIRIT_THREADSAFE
+        BOOST_TEST_DYN_LINK
+        HAVE_BUILD_INFO
+    )
+
+    if(APPLE)
+        target_compile_definitions(xgamecoin_tests PRIVATE
+            MAC_OSX MSG_NOSIGNAL=0)
+    endif()
+
+    target_link_libraries(xgamecoin_tests PRIVATE
+        xgame_leveldb
+        ${BOOST_LIBRARIES}
+        "${BOOST_UNIT_TEST_LIBRARY}"
+        "${BDB_LIBRARY}"
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ZLIB::ZLIB
+        Threads::Threads
+        ${CMAKE_DL_LIBS}
+    )
+
+    set_property(TARGET xgamecoin_tests
+        PROPERTY NO_SYSTEM_FROM_IMPORTED TRUE)
+
+    target_include_directories(xgamecoin_tests BEFORE PRIVATE
+        "${OPENSSL_INCLUDE_DIR}")
+
+    add_dependencies(xgamecoin_tests xgame_build_info)
+
+    add_test(NAME checkpoints
+        COMMAND xgamecoin_tests
+        --run_test=Checkpoints_tests
+        --log_level=test_suite)
+endif()
