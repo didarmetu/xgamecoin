@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for formula in cmake ninja boost openssl@3 qt@5 qrencode
+          for formula in cmake ninja openssl@3 qt@5 qrencode
           do
             if brew list --versions "$formula" | grep -q .
             then
@@ -69,7 +69,23 @@ jobs:
 
           cmake --version
           ninja --version
-          brew list --versions boost openssl@3 qt@5 qrencode
+          brew list --versions openssl@3 qt@5 qrencode
+
+      - name: Cache Boost 1.82.0
+        id: boost-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/boost-1.82.0
+          key: boost182-macos15-${{ matrix.arch }}-${{ hashFiles('contrib/ci/build-boost-macos.sh') }}
+
+      - name: Build selective Boost libraries
+        if: steps.boost-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-boost-macos.sh "$RUNNER_TEMP/boost-1.82.0" 2>&1 | tee boost-build.log
 
       - name: Cache Berkeley DB 4.8
         id: bdb-cache
@@ -103,7 +119,7 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
             -DCMAKE_PREFIX_PATH="$(brew --prefix qt@5);$(brew --prefix qrencode)" \
-            -DBOOST_ROOT="$(brew --prefix boost)" \
+            -DBOOST_ROOT="$RUNNER_TEMP/boost-1.82.0" \
             -DOPENSSL_ROOT_DIR="$OPENSSL" \
             -DBDB_ROOT="$RUNNER_TEMP/bdb48" \
             -DBUILD_GUI=ON \
@@ -171,6 +187,7 @@ jobs:
         with:
           name: xgamecoin-macos-${{ matrix.arch }}-diagnostics
           path: |
+            boost-build.log
             bdb-build.log
             configure.log
             build.log

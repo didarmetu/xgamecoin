@@ -7,7 +7,7 @@ on:
       - feature/modern-cross-platform-build
     paths:
       - '.github/workflows/ubuntu-26.04-build.yml'
-      - 'contrib/ci/**'
+      - 'contrib/ci/build-bdb48.sh'
       - 'CMakeLists.txt'
       - 'src/**'
 
