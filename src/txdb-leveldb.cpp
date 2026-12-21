@@ -345,10 +345,41 @@ bool CTxDB::LoadBlockIndex()
         // Did we reach the end of the data to read?
         if (fRequestShutdown || strType != "blockindex")
             break;
+        uint256 expectedHash;
+        ssKey >> expectedHash;
+
+        if (!ssKey.empty())
+        {
+            delete iterator;
+            return error("LoadBlockIndex(): invalid block index key");
+        }
+
         CDiskBlockIndex diskindex;
-        ssValue >> diskindex;
+
+        try
+        {
+            diskindex.ReadDiskRecord(ssValue);
+        }
+        catch (const std::ios_base::failure& e)
+        {
+            printf("Block index diagnostic:\n");
+            printf("  Database key: %s\n",
+                   expectedHash.ToString().c_str());
+            printf("  Record size: %zu bytes\n",
+                   iterator->value().size());
+            printf("  Remaining stream: %zu bytes\n",
+                   static_cast<size_t>(ssValue.size()));
+            delete iterator;
+            return error("LoadBlockIndex(): invalid serialized block index: %s", e.what());
+        }
 
         uint256 blockHash = diskindex.GetBlockHash();
+
+        if (blockHash != expectedHash)
+        {
+            delete iterator;
+            return error("LoadBlockIndex(): block hash does not match database key");
+        }
 
         // Construct block index object
         CBlockIndex* pindexNew    = InsertBlockIndex(blockHash);
