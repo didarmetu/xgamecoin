@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/windows-build.yml'
       - 'contrib/ci/build-bdb48.sh'
+      - 'contrib/ci/package-windows.py'
       - 'CMakeLists.txt'
       - 'src/**'
 
@@ -108,6 +109,89 @@ jobs:
           objdump -p build-ci/xgamecoind.exe | grep "DLL Name"
           objdump -p build-ci/xgamecoin-qt.exe | grep "DLL Name"
 
+      - name: Create standalone Windows package
+        run: |
+          set -euo pipefail
+
+          PACKAGE="XGamecoin-1.1.0-Windows-11-x86_64"
+
+          python contrib/ci/package-windows.py build-ci "$PACKAGE" 2>&1 | tee package.log
+
+      - name: Test packaged Windows executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $package = Join-Path $env:GITHUB_WORKSPACE "XGamecoin-1.1.0-Windows-11-x86_64"
+
+          # Remove MSYS2 and compiler directories from PATH.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          Remove-Item Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
+
+          $env:QT_QPA_PLATFORM = "offscreen"
+
+          $data = Join-Path $env:RUNNER_TEMP "xgamecoin-runtime-test"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+
+          foreach ($name in @("xgamecoind.exe", "xgamecoin-qt.exe")) {
+              $binary = Join-Path $package $name
+
+              $stdout = Join-Path $env:GITHUB_WORKSPACE "$name.stdout.log"
+              $stderr = Join-Path $env:GITHUB_WORKSPACE "$name.stderr.log"
+
+              $process = Start-Process `
+                  -FilePath $binary `
+                  -ArgumentList @("-?", "-datadir=`"$data`"") `
+                  -WorkingDirectory $package `
+                  -RedirectStandardOutput $stdout `
+                  -RedirectStandardError $stderr `
+                  -PassThru
+
+              if (-not $process.WaitForExit(30000)) {
+                  $process.Kill()
+                  throw "Runtime test timed out: $name"
+              }
+
+              Get-Content $stdout, $stderr
+
+              if ($process.ExitCode -notin @(0, 1)) {
+                  throw "Runtime test failed: $name ($($process.ExitCode))"
+              }
+
+              Write-Host "PASS: $name loaded without MSYS2 PATH"
+          }
+
+      - name: Create ZIP and SHA-256 checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $package = "XGamecoin-1.1.0-Windows-11-x86_64"
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          $archive = "dist/$package.zip"
+
+          Compress-Archive -Path $package -DestinationPath $archive -CompressionLevel Optimal
+
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+
+          "$hash  $package.zip" | Set-Content "$archive.sha256" -Encoding ascii
+
+          Get-Content "$archive.sha256"
+
+      - name: Upload standalone Windows package
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-Windows-11-x86_64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+            XGamecoin-1.1.0-Windows-11-x86_64/runtime-libraries.txt
+          if-no-files-found: error
+
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v6
@@ -118,4 +202,7 @@ jobs:
             configure.log
             build.log
             tests.log
+            package.log
+            *.exe.stdout.log
+            *.exe.stderr.log
           if-no-files-found: warn
