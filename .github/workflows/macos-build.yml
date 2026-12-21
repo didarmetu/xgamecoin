@@ -2,6 +2,12 @@ name: macOS Universal Build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/modern-cross-platform-build
+    paths:
+      - '.github/workflows/macos-build.yml'
+      - 'contrib/ci/**'
 
 permissions:
   contents: read
