@@ -18,7 +18,7 @@ jobs:
   build:
     name: Build macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 240
 
     strategy:
       fail-fast: false
@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for formula in cmake ninja openssl@3 qt@5 qrencode
+          for formula in cmake ninja openssl@3 qrencode
           do
             if brew list --versions "$formula" | grep -q .
             then
@@ -69,7 +69,47 @@ jobs:
 
           cmake --version
           ninja --version
-          brew list --versions openssl@3 qt@5 qrencode
+          brew list --versions openssl@3 qrencode
+
+      - name: Restore Qt 5.15.16 cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/qt-5.15.16
+          key: qt51516-macos15-${{ matrix.arch }}-${{ hashFiles('contrib/ci/build-qt5-macos.sh') }}
+
+      - name: Build minimal Qt 5.15.16
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 150
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-qt5-macos.sh "$RUNNER_TEMP/qt-5.15.16" 2>&1 | tee qt-build.log
+
+      - name: Save Qt 5.15.16 cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/qt-5.15.16
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Verify Qt installation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          QT="$RUNNER_TEMP/qt-5.15.16"
+
+          "$QT/bin/qmake" -v
+
+          for module in QtCore QtGui QtWidgets QtNetwork
+          do
+            lipo "$QT/lib/$module.framework/$module" -verify_arch "${{ matrix.arch }}"
+          done
+
+          test -x "$QT/bin/lrelease"
+          test -x "$QT/bin/macdeployqt"
 
       - name: Cache Boost 1.82.0
         id: boost-cache
@@ -118,7 +158,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
-            -DCMAKE_PREFIX_PATH="$(brew --prefix qt@5);$(brew --prefix qrencode)" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt-5.15.16;$(brew --prefix qrencode)" \
             -DBOOST_ROOT="$RUNNER_TEMP/boost-1.82.0" \
             -DOPENSSL_ROOT_DIR="$OPENSSL" \
             -DBDB_ROOT="$RUNNER_TEMP/bdb48" \
@@ -187,6 +227,7 @@ jobs:
         with:
           name: xgamecoin-macos-${{ matrix.arch }}-diagnostics
           path: |
+            qt-build.log
             boost-build.log
             bdb-build.log
             configure.log
