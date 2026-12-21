@@ -16,6 +16,9 @@ echo "12edc0df75bf9abd7f82f821795bcee50f42cb2e5f76a6a281b85732798364ef  db-4.8.3
 tar -xzf db-4.8.30.NC.tar.gz
 cd db-4.8.30.NC
 
+# Oracle source archives contain read-only files.
+chmod -R u+rwX .
+
 python3 - <<'PY'
 from pathlib import Path
 

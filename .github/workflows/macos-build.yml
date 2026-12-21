@@ -59,9 +59,13 @@ jobs:
             brotli
 
       - name: Build Berkeley DB 4.8
+        shell: bash
         run: |
+          set -euo pipefail
+
           bash contrib/ci/build-bdb48.sh \
-            "$RUNNER_TEMP/bdb48"
+            "$RUNNER_TEMP/bdb48" \
+            2>&1 | tee bdb-build.log
 
       - name: Configure CMake
         shell: bash
@@ -129,6 +133,7 @@ jobs:
         with:
           name: xgamecoin-macos-${{ matrix.arch }}-diagnostics
           path: |
+            bdb-build.log
             configure.log
             build.log
             tests.log
