@@ -533,16 +533,41 @@ void ErrorReply(std::ostream& stream, const Object& objError, const Value& id)
 bool ClientAllowed(const boost::asio::ip::address& address)
 {
     // Make sure that IPv4-compatible and IPv4-mapped IPv6 addresses are treated as IPv4 addresses
-    if (address.is_v6()
-     && (address.to_v6().is_v4_compatible()
-      || address.to_v6().is_v4_mapped()))
-        return ClientAllowed(address.to_v6().to_v4());
+    if (address.is_v6())
+    {
+        const asio::ip::address_v6 v6 = address.to_v6();
+        const asio::ip::address_v6::bytes_type bytes = v6.to_bytes();
+
+        bool compatible = true;
+        for (unsigned int i = 0; i < 12; ++i)
+        {
+            if (bytes[i] != 0)
+            {
+                compatible = false;
+                break;
+            }
+        }
+
+        // Exclude IPv6 unspecified and native loopback addresses.
+        compatible = compatible &&
+            !(bytes[12] == 0 && bytes[13] == 0 &&
+              bytes[14] == 0 && bytes[15] <= 1);
+
+        if (compatible || v6.is_v4_mapped())
+        {
+            asio::ip::address_v4::bytes_type v4bytes = {{
+                bytes[12], bytes[13], bytes[14], bytes[15]
+            }};
+
+            return ClientAllowed(asio::ip::address_v4(v4bytes));
+        }
+    }
 
     if (address == asio::ip::address_v4::loopback()
      || address == asio::ip::address_v6::loopback()
      || (address.is_v4()
          // Check whether IPv4 addresses match 127.0.0.0/8 (loopback subnet)
-      && (address.to_v4().to_ulong() & 0xff000000) == 0x7f000000))
+      && (address.to_v4().to_uint() & 0xff000000) == 0x7f000000))
         return true;
 
     const string strAddress = address.to_string();
@@ -586,14 +611,14 @@ public:
     bool connect(const std::string& server, const std::string& port)
     {
         ip::tcp::resolver resolver(stream.get_executor());
-        ip::tcp::resolver::query query(server.c_str(), port.c_str());
-        ip::tcp::resolver::iterator endpoint_iterator = resolver.resolve(query);
-        ip::tcp::resolver::iterator end;
+        const auto endpoints = resolver.resolve(server, port);
+        auto endpoint_iterator = endpoints.begin();
+        const auto end = endpoints.end();
         boost::system::error_code error = asio::error::host_not_found;
         while (error && endpoint_iterator != end)
         {
             stream.lowest_layer().close();
-            stream.lowest_layer().connect(*endpoint_iterator++, error);
+            stream.lowest_layer().connect((endpoint_iterator++)->endpoint(), error);
         }
         if (error)
             return false;
@@ -785,7 +810,7 @@ void ThreadRPCServer2(void* parg)
 
     const bool fUseSSL = GetBoolArg("-rpcssl");
 
-    asio::io_service io_service;
+    asio::io_context io_service;
 
     ssl::context context(ssl::context::sslv23);
     if (fUseSSL)
@@ -826,7 +851,7 @@ void ThreadRPCServer2(void* parg)
         acceptor->set_option(boost::asio::ip::v6_only(loopback), v6_only_error);
 
         acceptor->bind(endpoint);
-        acceptor->listen(socket_base::max_connections);
+        acceptor->listen(socket_base::max_listen_connections);
 
         RPCListen(acceptor, context, fUseSSL);
         // Cancel outstanding listen-requests for this acceptor when shutting down
@@ -852,7 +877,7 @@ void ThreadRPCServer2(void* parg)
             acceptor->open(endpoint.protocol());
             acceptor->set_option(boost::asio::ip::tcp::acceptor::reuse_address(true));
             acceptor->bind(endpoint);
-            acceptor->listen(socket_base::max_connections);
+            acceptor->listen(socket_base::max_listen_connections);
 
             RPCListen(acceptor, context, fUseSSL);
             // Cancel outstanding listen-requests for this acceptor when shutting down
@@ -1097,7 +1122,7 @@ Object CallRPC(const string& strMethod, const Array& params)
 
     // Connect to localhost
     bool fUseSSL = GetBoolArg("-rpcssl");
-    asio::io_service io_service;
+    asio::io_context io_service;
     ssl::context context(ssl::context::sslv23);
     context.set_options(ssl::context::no_sslv2);
     asio::ssl::stream<asio::ip::tcp::socket> sslStream(io_service, context);

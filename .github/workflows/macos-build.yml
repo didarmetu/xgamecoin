@@ -9,6 +9,7 @@ on:
       - '.github/workflows/macos-build.yml'
       - 'contrib/ci/**'
       - 'CMakeLists.txt'
+      - 'src/**'
 
 permissions:
   contents: read

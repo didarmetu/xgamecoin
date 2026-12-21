@@ -9,6 +9,7 @@ on:
       - '.github/workflows/ubuntu-24.04-build.yml'
       - 'contrib/ci/**'
       - 'CMakeLists.txt'
+      - 'src/**'
 
 permissions:
   contents: read
