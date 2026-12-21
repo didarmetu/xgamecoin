@@ -5,7 +5,18 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(WIN32)
-    message(FATAL_ERROR "Windows support is pending platform validation")
+    if(NOT MINGW OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "Windows builds require MinGW-w64 x86_64")
+    endif()
+
+    add_compile_definitions(
+        WIN32
+        _WINDOWS
+        WINVER=0x0A00
+        _WIN32_WINNT=0x0A00
+        __USE_MINGW_ANSI_STDIO=1
+        BOOST_THREAD_PROVIDES_GENERIC_SHARED_MUTEX_ON_WIN
+    )
 endif()
 
 find_package(Threads REQUIRED)
@@ -14,7 +25,20 @@ find_package(ZLIB REQUIRED)
 set(BOOST_ROOT "" CACHE PATH "Boost installation prefix")
 find_path(BOOST_HEADERS boost/version.hpp HINTS "${BOOST_ROOT}/include" REQUIRED)
 set(BOOST_LIBRARIES "")
-foreach(component system filesystem program_options thread chrono)
+
+# Boost.System is header-only in modern Boost versions.
+# Retain the compiled library when available for older installations.
+find_library(BOOST_system_LIBRARY
+    NAMES boost_system-mt boost_system
+    HINTS "${BOOST_ROOT}/lib")
+
+if(BOOST_system_LIBRARY)
+    list(APPEND BOOST_LIBRARIES "${BOOST_system_LIBRARY}")
+else()
+    message(STATUS "Using header-only Boost.System")
+endif()
+
+foreach(component filesystem program_options thread chrono)
     find_library(BOOST_${component}_LIBRARY
         NAMES boost_${component}-mt boost_${component}
         HINTS "${BOOST_ROOT}/lib" REQUIRED)
@@ -61,22 +85,45 @@ add_library(xgame_leveldb STATIC
     src/leveldb/util/comparator.cc
     src/leveldb/util/crc32c.cc
     src/leveldb/util/env.cc
-    src/leveldb/util/env_posix.cc
     src/leveldb/util/filter_policy.cc
     src/leveldb/util/hash.cc
     src/leveldb/util/histogram.cc
     src/leveldb/util/logging.cc
     src/leveldb/util/options.cc
     src/leveldb/util/status.cc
-    src/leveldb/port/port_posix.cc
     src/leveldb/helpers/memenv/memenv.cc
 )
 target_include_directories(xgame_leveldb PUBLIC src/leveldb/include src/leveldb/helpers PRIVATE src/leveldb)
-target_compile_definitions(xgame_leveldb PRIVATE LEVELDB_PLATFORM_POSIX)
-if(APPLE)
-    target_compile_definitions(xgame_leveldb PRIVATE OS_MACOSX)
+if(WIN32)
+    target_sources(xgame_leveldb PRIVATE
+        src/leveldb/util/env_win.cc
+        src/leveldb/port/port_win.cc
+    )
+
+    target_compile_definitions(xgame_leveldb PRIVATE
+        OS_WINDOWS
+        LEVELDB_PLATFORM_WINDOWS
+        _REENTRANT
+    )
+
+    target_compile_options(xgame_leveldb PRIVATE
+        -fno-builtin-memcmp)
+
+    target_link_libraries(xgame_leveldb PUBLIC shlwapi)
 else()
-    target_compile_definitions(xgame_leveldb PRIVATE OS_LINUX)
+    target_sources(xgame_leveldb PRIVATE
+        src/leveldb/util/env_posix.cc
+        src/leveldb/port/port_posix.cc
+    )
+
+    target_compile_definitions(xgame_leveldb PRIVATE
+        LEVELDB_PLATFORM_POSIX)
+
+    if(APPLE)
+        target_compile_definitions(xgame_leveldb PRIVATE OS_MACOSX)
+    else()
+        target_compile_definitions(xgame_leveldb PRIVATE OS_LINUX)
+    endif()
 endif()
 target_link_libraries(xgame_leveldb PUBLIC Threads::Threads)
 
@@ -471,4 +518,40 @@ if(BUILD_GUI)
     elseif(UNIX)
         target_compile_definitions(xgamecoin-qt PRIVATE LINUX)
     endif()
+endif()
+
+
+# Windows runtime system libraries.
+if(WIN32)
+    set(XGAME_WINDOWS_LIBRARIES
+        ws2_32
+        mswsock
+        shlwapi
+        iphlpapi
+        kernel32
+        user32
+        gdi32
+        comdlg32
+        winspool
+        winmm
+        shell32
+        comctl32
+        ole32
+        oleaut32
+        uuid
+        rpcrt4
+        advapi32
+        crypt32
+    )
+
+    foreach(target xgamecoind xgamecoin_tests xgamecoin-qt)
+        if(TARGET ${target})
+            target_link_libraries(${target} PRIVATE
+                ${XGAME_WINDOWS_LIBRARIES})
+
+            target_link_options(${target} PRIVATE
+                -Wl,--dynamicbase
+                -Wl,--nxcompat)
+        endif()
+    endforeach()
 endif()

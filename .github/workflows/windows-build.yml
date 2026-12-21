@@ -1,0 +1,120 @@
+name: Windows 11 x86_64 Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/modern-cross-platform-build
+    paths:
+      - '.github/workflows/windows-build.yml'
+      - 'contrib/ci/**'
+      - 'CMakeLists.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 120
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install MSYS2 UCRT64 dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel
+            git
+            curl
+            tar
+            python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-qrencode
+
+      - name: Show build environment
+        run: |
+          uname -a
+          gcc --version
+          g++ --version
+          cmake --version
+          echo "$MSYSTEM"
+
+      - name: Build Berkeley DB 4.8
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-bdb48.sh \
+            /ucrt64/local/bdb48 \
+            2>&1 | tee bdb-build.log
+
+      - name: Configure CMake
+        run: |
+          set -euo pipefail
+
+          cmake -S . -B build-ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)" \
+            -DBOOST_ROOT="$(cygpath -m /ucrt64)" \
+            -DOPENSSL_ROOT_DIR="$(cygpath -m /ucrt64)" \
+            -DBDB_ROOT="$(cygpath -m /ucrt64/local/bdb48)" \
+            -DBUILD_GUI=ON \
+            -DBUILD_TESTING=ON \
+            2>&1 | tee configure.log
+
+      - name: Compile daemon, wallet and tests
+        run: |
+          set -euo pipefail
+
+          cmake --build build-ci --parallel 4 \
+            2>&1 | tee build.log
+
+      - name: Run automated regression tests
+        run: |
+          set -euo pipefail
+
+          ctest --test-dir build-ci \
+            --output-on-failure \
+            2>&1 | tee tests.log
+
+      - name: Verify Windows executables
+        run: |
+          set -euo pipefail
+
+          test -f build-ci/xgamecoind.exe
+          test -f build-ci/xgamecoin-qt.exe
+
+          file build-ci/xgamecoind.exe
+          file build-ci/xgamecoin-qt.exe
+
+          objdump -p build-ci/xgamecoind.exe | grep "DLL Name"
+          objdump -p build-ci/xgamecoin-qt.exe | grep "DLL Name"
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-windows-x86_64-diagnostics
+          path: |
+            bdb-build.log
+            configure.log
+            build.log
+            tests.log
+          if-no-files-found: warn
