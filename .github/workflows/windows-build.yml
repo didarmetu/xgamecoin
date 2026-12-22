@@ -3,6 +3,8 @@ name: Windows 11 x86_64 Build
 on:
   workflow_dispatch:
   push:
+    branches:
+      - feature/modern-cross-platform-build
     tags:
       - 'v*'
 
@@ -45,6 +47,29 @@ jobs:
             mingw-w64-ucrt-x86_64-qt5-tools
             mingw-w64-ucrt-x86_64-qrencode
 
+      - name: Verify Git checkout consistency
+        run: |
+          set -euo pipefail
+
+          echo "=== Git executable ==="
+          command -v git
+          git --version
+
+          echo "=== Git configuration ==="
+          git config --show-origin --get core.autocrlf || true
+          git config --show-origin --get core.filemode || true
+
+          echo "=== Tracked changes before compilation ==="
+          git status --porcelain --untracked-files=no
+          git --no-pager diff --stat HEAD
+          git --no-pager diff --summary HEAD
+
+          echo "=== Line-ending differences ==="
+          git --no-pager diff --ignore-cr-at-eol --stat HEAD
+
+          echo "=== Release description ==="
+          git describe --tags --always --dirty
+
       - name: Show build environment
         run: |
           uname -a
@@ -85,6 +110,30 @@ jobs:
       - name: Verify release version
         run: |
           set -euo pipefail
+
+          echo "=== Git executable ==="
+          command -v git
+          git --version
+
+          echo "=== Git configuration ==="
+          git config --show-origin --get core.autocrlf || true
+          git config --show-origin --get core.filemode || true
+
+          echo "=== Tracked working tree changes ==="
+          git status --porcelain --untracked-files=no
+
+          echo "=== Git diff summary ==="
+          git --no-pager diff --stat HEAD
+          git --no-pager diff --summary HEAD
+
+          echo "=== Changes ignoring CRLF differences ==="
+          git --no-pager diff --ignore-cr-at-eol --stat HEAD
+
+          echo "=== Release tag ==="
+          git describe --tags --exact-match HEAD || true
+
+          echo "=== CMake Git configuration ==="
+          grep -i 'GIT_EXECUTABLE' build-ci/CMakeCache.txt || true
 
           HEADER="build-ci/build.h"
 
