@@ -3,8 +3,6 @@ name: Windows 11 x86_64 Build
 on:
   workflow_dispatch:
   push:
-    branches:
-      - feature/modern-cross-platform-build
     tags:
       - 'v*'
 
