@@ -82,6 +82,20 @@ jobs:
           cmake --build build-ci --parallel 4 \
             2>&1 | tee build.log
 
+      - name: Verify release version
+        run: |
+          set -euo pipefail
+
+          HEADER="build-ci/build.h"
+
+          test -f "$HEADER"
+          cat "$HEADER"
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+              grep -Fx "#define BUILD_DESC \"$GITHUB_REF_NAME\"" "$HEADER"
+              echo "PASS: Release version matches $GITHUB_REF_NAME"
+          fi
+
       - name: Run automated regression tests
         run: |
           set -euo pipefail

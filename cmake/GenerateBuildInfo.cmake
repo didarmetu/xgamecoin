@@ -17,7 +17,8 @@ if(GIT_FOUND)
         set(BUILD_DESC "v${VERSION}-dev-g${GIT_HASH}")
 
         execute_process(
-            COMMAND "${GIT_EXECUTABLE}" status --porcelain
+            # Ignore untracked build artifacts and CI logs.
+            COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=no
             WORKING_DIRECTORY "${SOURCE_DIR}"
             OUTPUT_VARIABLE GIT_DIRTY
             OUTPUT_STRIP_TRAILING_WHITESPACE
