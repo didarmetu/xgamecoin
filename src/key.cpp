@@ -78,7 +78,7 @@ int ECDSA_SIG_recover_key_GFp(EC_KEY *eckey, ECDSA_SIG *ecsig, const unsigned ch
     x = BN_CTX_get(ctx);
     if (!BN_copy(x, order)) { ret=-1; goto err; }
     if (!BN_mul_word(x, i)) { ret=-1; goto err; }
-    if (!BN_add(x, x, ecsig->r)) { ret=-1; goto err; }
+    if (!BN_add(x, x, ECDSA_SIG_get0_r(ecsig))) { ret=-1; goto err; }
     field = BN_CTX_get(ctx);
     if (!EC_GROUP_get_curve_GFp(group, field, NULL, NULL, ctx)) { ret=-2; goto err; }
     if (BN_cmp(x, field) >= 0) { ret=0; goto err; }
@@ -96,12 +96,12 @@ int ECDSA_SIG_recover_key_GFp(EC_KEY *eckey, ECDSA_SIG *ecsig, const unsigned ch
     if (!BN_bin2bn(msg, msglen, e)) { ret=-1; goto err; }
     if (8*msglen > n) BN_rshift(e, e, 8-(n & 7));
     zero = BN_CTX_get(ctx);
-    if (!BN_zero(zero)) { ret=-1; goto err; }
+    if (!zero || !BN_set_word(zero, 0)) { ret=-1; goto err; }
     if (!BN_mod_sub(e, zero, e, order, ctx)) { ret=-1; goto err; }
     rr = BN_CTX_get(ctx);
-    if (!BN_mod_inverse(rr, ecsig->r, order, ctx)) { ret=-1; goto err; }
+    if (!BN_mod_inverse(rr, ECDSA_SIG_get0_r(ecsig), order, ctx)) { ret=-1; goto err; }
     sor = BN_CTX_get(ctx);
-    if (!BN_mod_mul(sor, ecsig->s, rr, order, ctx)) { ret=-1; goto err; }
+    if (!BN_mod_mul(sor, ECDSA_SIG_get0_s(ecsig), rr, order, ctx)) { ret=-1; goto err; }
     eor = BN_CTX_get(ctx);
     if (!BN_mod_mul(eor, e, rr, order, ctx)) { ret=-1; goto err; }
     if (!EC_POINT_mul(group, Q, eor, R, sor, ctx)) { ret=-2; goto err; }
@@ -338,15 +338,34 @@ bool CKey::Sign(uint256 hash, std::vector<unsigned char>& vchSig)
     if (sig == NULL)
         return false;
     BN_CTX *ctx = BN_CTX_new();
+    if (!ctx) {
+        ECDSA_SIG_free(sig);
+        return false;
+    }
     BN_CTX_start(ctx);
     const EC_GROUP *group = EC_KEY_get0_group(pkey);
     BIGNUM *order = BN_CTX_get(ctx);
     BIGNUM *halforder = BN_CTX_get(ctx);
-    EC_GROUP_get_order(group, order, ctx);
-    BN_rshift1(halforder, order);
-    if (BN_cmp(sig->s, halforder) > 0) {
-        // enforce low S values, by negating the value (modulo the order) if above order/2.
-        BN_sub(sig->s, order, sig->s);
+    if (!order || !halforder || !EC_GROUP_get_order(group, order, ctx) ||
+        !BN_rshift1(halforder, order)) {
+        BN_CTX_end(ctx);
+        BN_CTX_free(ctx);
+        ECDSA_SIG_free(sig);
+        return false;
+    }
+    if (BN_cmp(ECDSA_SIG_get0_s(sig), halforder) > 0) {
+        // Preserve low-S normalization without modifying opaque signature fields.
+        BIGNUM *r = BN_dup(ECDSA_SIG_get0_r(sig));
+        BIGNUM *s = BN_new();
+        if (!r || !s || !BN_sub(s, order, ECDSA_SIG_get0_s(sig)) ||
+            !ECDSA_SIG_set0(sig, r, s)) {
+            BN_free(r);
+            BN_clear_free(s);
+            BN_CTX_end(ctx);
+            BN_CTX_free(ctx);
+            ECDSA_SIG_free(sig);
+            return false;
+        }
     }
     BN_CTX_end(ctx);
     BN_CTX_free(ctx);
@@ -371,8 +390,8 @@ bool CKey::SignCompact(uint256 hash, std::vector<unsigned char>& vchSig)
         return false;
     vchSig.clear();
     vchSig.resize(65,0);
-    int nBitsR = BN_num_bits(sig->r);
-    int nBitsS = BN_num_bits(sig->s);
+    int nBitsR = BN_num_bits(ECDSA_SIG_get0_r(sig));
+    int nBitsS = BN_num_bits(ECDSA_SIG_get0_s(sig));
     if (nBitsR <= 256 && nBitsS <= 256)
     {
         int nRecId = -1;
@@ -397,8 +416,8 @@ bool CKey::SignCompact(uint256 hash, std::vector<unsigned char>& vchSig)
         }
 
         vchSig[0] = nRecId+27+(fCompressedPubKey ? 4 : 0);
-        BN_bn2bin(sig->r,&vchSig[33-(nBitsR+7)/8]);
-        BN_bn2bin(sig->s,&vchSig[65-(nBitsS+7)/8]);
+        BN_bn2bin(ECDSA_SIG_get0_r(sig),&vchSig[33-(nBitsR+7)/8]);
+        BN_bn2bin(ECDSA_SIG_get0_s(sig),&vchSig[65-(nBitsS+7)/8]);
         fOk = true;
     }
     ECDSA_SIG_free(sig);
@@ -417,8 +436,16 @@ bool CKey::SetCompactSignature(uint256 hash, const std::vector<unsigned char>& v
     if (nV<27 || nV>=35)
         return false;
     ECDSA_SIG *sig = ECDSA_SIG_new();
-    BN_bin2bn(&vchSig[1],32,sig->r);
-    BN_bin2bn(&vchSig[33],32,sig->s);
+    if (!sig)
+        return false;
+    BIGNUM *r = BN_bin2bn(&vchSig[1], 32, NULL);
+    BIGNUM *s = BN_bin2bn(&vchSig[33], 32, NULL);
+    if (!r || !s || !ECDSA_SIG_set0(sig, r, s)) {
+        BN_free(r);
+        BN_clear_free(s);
+        ECDSA_SIG_free(sig);
+        return false;
+    }
 
     EC_KEY_free(pkey);
     pkey = EC_KEY_new_by_curve_name(NID_secp256k1);

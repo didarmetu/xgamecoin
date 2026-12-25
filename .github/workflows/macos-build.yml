@@ -1,0 +1,407 @@
+name: macOS Intel x86_64 Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_UPGRADE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Show build environment
+        run: |
+          uname -a
+          uname -m
+          xcodebuild -version
+          clang++ --version
+          brew --version
+
+      - name: Install dependencies
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for formula in cmake ninja openssl@3 qrencode
+          do
+            if brew list --versions "$formula" | grep -q .
+            then
+              echo "Already installed: $formula"
+            else
+              echo "Installing: $formula"
+              brew install "$formula"
+            fi
+          done
+
+          cmake --version
+          ninja --version
+          brew list --versions openssl@3 qrencode
+
+      - name: Restore Qt 5.15.16 cache
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/qt-5.15.16
+          key: qt51516-macos15-${{ matrix.arch }}-${{ hashFiles('contrib/ci/build-qt5-macos.sh') }}
+
+      - name: Build minimal Qt 5.15.16
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 150
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-qt5-macos.sh "$RUNNER_TEMP/qt-5.15.16" 2>&1 | tee qt-build.log
+
+      - name: Save Qt 5.15.16 cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/qt-5.15.16
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Verify Qt installation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          QT="$RUNNER_TEMP/qt-5.15.16"
+
+          "$QT/bin/qmake" -v
+
+          for module in QtCore QtGui QtWidgets QtNetwork
+          do
+            lipo "$QT/lib/$module.framework/$module" -verify_arch "${{ matrix.arch }}"
+          done
+
+          test -x "$QT/bin/lrelease"
+          test -x "$QT/bin/macdeployqt"
+
+      - name: Cache Boost 1.82.0
+        id: boost-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/boost-1.82.0
+          key: boost182-macos15-${{ matrix.arch }}-${{ hashFiles('contrib/ci/build-boost-macos.sh') }}
+
+      - name: Build selective Boost libraries
+        if: steps.boost-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-boost-macos.sh "$RUNNER_TEMP/boost-1.82.0" 2>&1 | tee boost-build.log
+
+      - name: Cache Berkeley DB 4.8
+        id: bdb-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/bdb48
+          key: bdb48-macos15-${{ matrix.arch }}-${{ hashFiles('contrib/ci/build-bdb48.sh') }}
+
+      - name: Build Berkeley DB 4.8
+        if: steps.bdb-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-bdb48.sh \
+            "$RUNNER_TEMP/bdb48" \
+            2>&1 | tee bdb-build.log
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+          OPENSSL="$(brew --prefix openssl@3)"
+
+          export PKG_CONFIG_PATH="$OPENSSL/lib/pkgconfig"
+
+          cmake -S . -B "$BUILD" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/qt-5.15.16;$(brew --prefix qrencode)" \
+            -DBOOST_ROOT="$RUNNER_TEMP/boost-1.82.0" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL" \
+            -DBDB_ROOT="$RUNNER_TEMP/bdb48" \
+            -DBUILD_GUI=ON \
+            -DBUILD_TESTING=ON \
+            2>&1 | tee configure.log
+
+      - name: Compile daemon, wallet and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake --build "$RUNNER_TEMP/xgamecoin-build" \
+            --parallel 4 \
+            2>&1 | tee build.log
+
+      - name: Verify release version
+        run: |
+          set -euo pipefail
+
+          HEADER="$RUNNER_TEMP/xgamecoin-build/build.h"
+
+          test -f "$HEADER"
+          cat "$HEADER"
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+              grep -Fx "#define BUILD_DESC \"$GITHUB_REF_NAME\"" "$HEADER"
+              echo "PASS: Release version matches $GITHUB_REF_NAME"
+          fi
+
+      - name: Run automated regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ctest \
+            --test-dir "$RUNNER_TEMP/xgamecoin-build" \
+            --output-on-failure \
+            2>&1 | tee tests.log
+
+      - name: Verify compiled architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+
+          for binary in \
+            "$BUILD/xgamecoind" \
+            "$BUILD/XGamecoin-Qt.app/Contents/MacOS/XGamecoin-Qt"
+          do
+            test -x "$binary"
+            file "$binary"
+            lipo "$binary" -verify_arch "${{ matrix.arch }}"
+            otool -L "$binary"
+          done
+
+          cat "$BUILD/build.h"
+
+      - name: Archive compiled applications
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD="$RUNNER_TEMP/xgamecoin-build"
+          mkdir -p artifacts
+
+          tar -czf "artifacts/xgamecoin-macos-${{ matrix.arch }}-build.tar.gz" -C "$BUILD" xgamecoind XGamecoin-Qt.app build.h
+
+      - name: Upload compiled applications
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-macos-${{ matrix.arch }}-build
+          path: artifacts/*.tar.gz
+          if-no-files-found: error
+
+      - name: Bundle native runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STAGE="$RUNNER_TEMP/macos-${{ matrix.arch }}"
+
+          bash contrib/ci/package-macos.sh \
+            "$RUNNER_TEMP/xgamecoin-build" \
+            "$STAGE" \
+            "$RUNNER_TEMP/qt-5.15.16" \
+            "$RUNNER_TEMP/boost-1.82.0"
+
+          python3 contrib/ci/fix-macos-runtime.py "$STAGE"
+
+          tar -czf "macos-${{ matrix.arch }}.tar.gz" -C "$STAGE" .
+
+      - name: Upload native standalone package
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-native-${{ matrix.arch }}
+          path: macos-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+      - name: Sign and verify Intel standalone package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="$RUNNER_TEMP/macos-x86_64"
+          APP="$PACKAGE/XGamecoin.app"
+          MAIN="$APP/Contents/MacOS/XGamecoin-Qt"
+
+          test -f "$MAIN"
+          test -f "$APP/Contents/PlugIns/platforms/libqcocoa.dylib"
+
+          chmod -R u+w "$PACKAGE"
+
+          echo "=== Sign nested Mach-O libraries ==="
+
+          while IFS= read -r -d '' binary; do
+            DESCRIPTION="$(file -b "$binary")"
+
+            case "$DESCRIPTION" in
+              *Mach-O*)
+                lipo "$binary" -verify_arch x86_64
+
+                if [ "$binary" = "$MAIN" ]; then
+                  continue
+                fi
+
+                echo "Signing: $binary"
+
+                codesign --force --sign - \
+                  --timestamp=none "$binary"
+
+                codesign --verify --verbose=2 "$binary"
+                ;;
+            esac
+          done < <(find "$PACKAGE" -type f -print0)
+
+          echo "=== Sign Qt framework bundles ==="
+
+          while IFS= read -r -d '' framework; do
+            echo "Signing framework: $framework"
+
+            codesign --force --sign - \
+              --timestamp=none "$framework"
+          done < <(
+            find "$APP/Contents/Frameworks" \
+              -depth -type d -name '*.framework' -print0
+          )
+
+          echo "=== Sign main wallet executable ==="
+
+          codesign --force --sign - \
+            --timestamp=none "$MAIN"
+
+          codesign --verify --verbose=2 "$MAIN"
+
+          echo "=== Sign outer application bundle ==="
+
+          codesign --force --sign - \
+            --timestamp=none "$APP"
+
+          echo "=== Verify complete application ==="
+
+          codesign --verify --deep --strict --verbose=4 "$APP"
+
+          codesign --verify --strict --verbose=2 \
+            "$PACKAGE/bin/xgamecoind"
+
+          echo "PASS: Intel standalone package signed and verified."
+
+      - name: Create Intel DMG and ZIP packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PACKAGE="$RUNNER_TEMP/macos-x86_64"
+          APP="$PACKAGE/XGamecoin.app"
+
+          NAME="XGamecoin-1.1.0-macOS-x86_64"
+
+          mkdir -p dist "$RUNNER_TEMP/dmg-root"
+
+          ditto "$APP" "$RUNNER_TEMP/dmg-root/XGamecoin.app"
+
+          ln -s /Applications "$RUNNER_TEMP/dmg-root/Applications"
+
+          hdiutil create \
+            -volname "XGamecoin" \
+            -srcfolder "$RUNNER_TEMP/dmg-root" \
+            -format UDZO \
+            -ov \
+            "dist/$NAME.dmg"
+
+          hdiutil verify "dist/$NAME.dmg"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$APP" "dist/$NAME.app.zip"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$PACKAGE" "dist/$NAME-full.zip"
+
+          cd dist
+
+          for archive in *.dmg *.zip
+          do
+            shasum -a 256 "$archive" > "$archive.sha256"
+          done
+
+          shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
+
+          cat SHA256SUMS.txt
+
+      - name: Upload Intel DMG
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-macOS-x86_64-DMG
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
+      - name: Upload Intel APP ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-macOS-x86_64-APP
+          path: |
+            dist/*.app.zip
+            dist/*.app.zip.sha256
+          if-no-files-found: error
+
+      - name: Upload complete Intel distribution
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-macOS-x86_64-Full
+          path: |
+            dist/*-full.zip
+            dist/*-full.zip.sha256
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-macos-${{ matrix.arch }}-diagnostics
+          path: |
+            qt-build.log
+            boost-build.log
+            bdb-build.log
+            configure.log
+            build.log
+            tests.log
+          if-no-files-found: warn

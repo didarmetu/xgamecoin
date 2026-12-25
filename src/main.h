@@ -1376,6 +1376,50 @@ public:
         READWRITE(blockHash);
     )
 
+    // Read a complete legacy or current LevelDB block index record.
+    void ReadDiskRecord(CDataStream& stream)
+    {
+        const size_t recordSize = stream.size();
+
+        // Legacy records store nMoneySupply as a signed 64-bit integer.
+        // Current records store it as a signed 128-bit integer.
+        constexpr size_t LEGACY_POW_SIZE = 220;
+        constexpr size_t LEGACY_POS_SIZE = 260;
+        constexpr size_t CURRENT_POW_SIZE = 228;
+        constexpr size_t CURRENT_POS_SIZE = 268;
+        constexpr size_t LEGACY_SUPPLY_END = 64;
+        constexpr size_t SUPPLY_EXTENSION = 8;
+
+        const bool legacy =
+            recordSize == LEGACY_POW_SIZE ||
+            recordSize == LEGACY_POS_SIZE;
+
+        if (!legacy && recordSize != CURRENT_POW_SIZE &&
+            recordSize != CURRENT_POS_SIZE)
+            throw std::ios_base::failure("Invalid block index record size");
+
+        if (legacy)
+        {
+            // Extend the legacy money supply field from 8 to 16 bytes.
+            // The supported disk layout is little-endian.
+            const char extension =
+                (static_cast<unsigned char>(stream[LEGACY_SUPPLY_END - 1]) & 0x80)
+                ? static_cast<char>(0xff) : 0;
+
+            stream.insert(stream.begin() + LEGACY_SUPPLY_END,
+                          SUPPLY_EXTENSION, extension);
+        }
+
+        stream >> *this;
+
+        const size_t expectedSize = IsProofOfStake()
+            ? CURRENT_POS_SIZE : CURRENT_POW_SIZE;
+        const size_t normalizedSize = recordSize + (legacy ? SUPPLY_EXTENSION : 0);
+
+        if (!stream.empty() || normalizedSize != expectedSize)
+            throw std::ios_base::failure("Invalid block index layout");
+    }
+
     uint256 GetBlockHash() const
     {
         if (fUseFastIndex && (nTime < GetAdjustedTime() - 24 * 60 * 60) && blockHash != 0)

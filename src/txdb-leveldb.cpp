@@ -35,27 +35,27 @@ static leveldb::Options GetOptions() {
 
 void init_blockindex(leveldb::Options& options, bool fRemoveOld = false) {
     // First time init.
-    filesystem::path directory = GetDataDir() / "txleveldb";
+    boost::filesystem::path directory = GetDataDir() / "txleveldb";
 
     if (fRemoveOld) {
-        filesystem::remove_all(directory); // remove directory
+        boost::filesystem::remove_all(directory); // remove directory
         unsigned int nFile = 1;
 
         while (true)
         {
-            filesystem::path strBlockFile = GetDataDir() / strprintf("blk%04u.dat", nFile);
+            boost::filesystem::path strBlockFile = GetDataDir() / strprintf("blk%04u.dat", nFile);
 
             // Break if no such file
-            if( !filesystem::exists( strBlockFile ) )
+            if( !boost::filesystem::exists( strBlockFile ) )
                 break;
 
-            filesystem::remove(strBlockFile);
+            boost::filesystem::remove(strBlockFile);
 
             nFile++;
         }
     }
 
-    filesystem::create_directory(directory);
+    boost::filesystem::create_directory(directory);
     printf("Opening LevelDB in %s\n", directory.string().c_str());
     leveldb::Status status = leveldb::DB::Open(options, directory.string(), &txdb);
     if (!status.ok()) {
@@ -345,10 +345,41 @@ bool CTxDB::LoadBlockIndex()
         // Did we reach the end of the data to read?
         if (fRequestShutdown || strType != "blockindex")
             break;
+        uint256 expectedHash;
+        ssKey >> expectedHash;
+
+        if (!ssKey.empty())
+        {
+            delete iterator;
+            return error("LoadBlockIndex(): invalid block index key");
+        }
+
         CDiskBlockIndex diskindex;
-        ssValue >> diskindex;
+
+        try
+        {
+            diskindex.ReadDiskRecord(ssValue);
+        }
+        catch (const std::ios_base::failure& e)
+        {
+            printf("Block index diagnostic:\n");
+            printf("  Database key: %s\n",
+                   expectedHash.ToString().c_str());
+            printf("  Record size: %zu bytes\n",
+                   iterator->value().size());
+            printf("  Remaining stream: %zu bytes\n",
+                   static_cast<size_t>(ssValue.size()));
+            delete iterator;
+            return error("LoadBlockIndex(): invalid serialized block index: %s", e.what());
+        }
 
         uint256 blockHash = diskindex.GetBlockHash();
+
+        if (blockHash != expectedHash)
+        {
+            delete iterator;
+            return error("LoadBlockIndex(): block hash does not match database key");
+        }
 
         // Construct block index object
         CBlockIndex* pindexNew    = InsertBlockIndex(blockHash);
@@ -419,6 +450,12 @@ bool CTxDB::LoadBlockIndex()
     if (!mapBlockIndex.count(hashBestChain))
         return error("CTxDB::LoadBlockIndex() : hashBestChain not found in the block index");
     pindexBest = mapBlockIndex[hashBestChain];
+
+    // Verify hardened checkpoints against the loaded active chain.
+    if (!Checkpoints::CheckHardenedChain(pindexBest))
+        return error("LoadBlockIndex(): hardened checkpoint verification failed");
+
+    printf("Hardened checkpoint ancestry verification passed\n");
     nBestHeight = pindexBest->nHeight;
     nBestChainTrust = pindexBest->nChainTrust;
 

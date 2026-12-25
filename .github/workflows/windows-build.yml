@@ -1,0 +1,337 @@
+name: Windows 11 x86_64 Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 120
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Configure Git line endings
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Install MSYS2 UCRT64 dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel
+            git
+            curl
+            tar
+            python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-qrencode
+
+      - name: Verify Git checkout consistency
+        run: |
+          set -euo pipefail
+
+          git config --local core.autocrlf false
+          git config --local core.eol lf
+          git config --local core.filemode false
+
+          git --version
+
+          git status --porcelain --untracked-files=no
+
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+              git --no-pager diff --stat HEAD
+              echo "ERROR: Tracked source differs from checkout."
+              exit 1
+          fi
+
+          echo "PASS: Clean Windows source checkout."
+
+      - name: Show build environment
+        run: |
+          uname -a
+          gcc --version
+          g++ --version
+          cmake --version
+          echo "$MSYSTEM"
+
+      - name: Build Berkeley DB 4.8
+        run: |
+          set -euo pipefail
+
+          bash contrib/ci/build-bdb48.sh \
+            /ucrt64/local/bdb48 \
+            2>&1 | tee bdb-build.log
+
+      - name: Configure CMake
+        run: |
+          set -euo pipefail
+
+          cmake -S . -B build-ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)" \
+            -DBOOST_ROOT="$(cygpath -m /ucrt64)" \
+            -DOPENSSL_ROOT_DIR="$(cygpath -m /ucrt64)" \
+            -DBDB_ROOT="$(cygpath -m /ucrt64/local/bdb48)" \
+            -DBUILD_GUI=ON \
+            -DBUILD_TESTING=ON \
+            2>&1 | tee configure.log
+
+      - name: Compile daemon, wallet and tests
+        run: |
+          set -euo pipefail
+
+          cmake --build build-ci --parallel 4 \
+            2>&1 | tee build.log
+
+      - name: Verify release version
+        run: |
+          set -euo pipefail
+
+          echo "=== Git executable ==="
+          command -v git
+          git --version
+
+          echo "=== Git configuration ==="
+          git config --show-origin --get core.autocrlf || true
+          git config --show-origin --get core.filemode || true
+
+          echo "=== Tracked working tree changes ==="
+          git status --porcelain --untracked-files=no
+
+          echo "=== Git diff summary ==="
+          git --no-pager diff --stat HEAD
+          git --no-pager diff --summary HEAD
+
+          echo "=== Changes ignoring CRLF differences ==="
+          git --no-pager diff --ignore-cr-at-eol --stat HEAD
+
+          echo "=== Release tag ==="
+          git describe --tags --exact-match HEAD || true
+
+          echo "=== CMake Git configuration ==="
+          grep -i 'GIT_EXECUTABLE' build-ci/CMakeCache.txt || true
+
+          HEADER="build-ci/build.h"
+
+          test -f "$HEADER"
+          cat "$HEADER"
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+              grep -Fx "#define BUILD_DESC \"$GITHUB_REF_NAME\"" "$HEADER"
+              echo "PASS: Release version matches $GITHUB_REF_NAME"
+          fi
+
+      - name: Run automated regression tests
+        run: |
+          set -euo pipefail
+
+          ctest --test-dir build-ci \
+            --output-on-failure \
+            2>&1 | tee tests.log
+
+      - name: Verify Windows executables
+        run: |
+          set -euo pipefail
+
+          test -f build-ci/xgamecoind.exe
+          test -f build-ci/xgamecoin-qt.exe
+
+          file build-ci/xgamecoind.exe
+          file build-ci/xgamecoin-qt.exe
+
+          objdump -p build-ci/xgamecoind.exe | grep "DLL Name"
+          objdump -p build-ci/xgamecoin-qt.exe | grep "DLL Name"
+
+      - name: Create standalone Windows package
+        run: |
+          set -euo pipefail
+
+          PACKAGE="XGamecoin-1.1.0-Windows-11-x86_64"
+
+          python contrib/ci/package-windows.py build-ci "$PACKAGE" 2>&1 | tee package.log
+
+      - name: Test packaged Windows executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $package = Join-Path $env:GITHUB_WORKSPACE "XGamecoin-1.1.0-Windows-11-x86_64"
+
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          Remove-Item Env:QT_QPA_PLATFORM_PLUGIN_PATH -ErrorAction SilentlyContinue
+
+          $env:QT_QPA_PLATFORM = "windows"
+
+          $data = Join-Path $env:RUNNER_TEMP "xgamecoin-runtime-test"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+
+          # Test the daemon's noninteractive help output.
+          $daemon = Join-Path $package "xgamecoind.exe"
+
+          $stdout = Join-Path $env:GITHUB_WORKSPACE "xgamecoind.exe.stdout.log"
+          $stderr = Join-Path $env:GITHUB_WORKSPACE "xgamecoind.exe.stderr.log"
+
+          $process = Start-Process `
+              -FilePath $daemon `
+              -ArgumentList @("-?", "-datadir=`"$data`"") `
+              -WorkingDirectory $package `
+              -RedirectStandardOutput $stdout `
+              -RedirectStandardError $stderr `
+              -PassThru
+
+          if (-not $process.WaitForExit(30000)) {
+              $process.Kill()
+              throw "Daemon runtime test timed out"
+          }
+
+          Get-Content $stdout, $stderr
+
+          if ($process.ExitCode -notin @(0, 1)) {
+              throw "Daemon runtime test failed"
+          }
+
+          if (-not (Select-String -Path $stdout -Pattern "Usage|Options" -Quiet)) {
+              throw "Expected daemon help output was not found"
+          }
+
+          Write-Host "PASS: Daemon loaded without MSYS2 PATH"
+
+          # Launch the graphical wallet with isolated test data.
+          $gui = Join-Path $package "xgamecoin-qt.exe"
+
+          $stdout = Join-Path $env:GITHUB_WORKSPACE "xgamecoin-qt.exe.stdout.log"
+          $stderr = Join-Path $env:GITHUB_WORKSPACE "xgamecoin-qt.exe.stderr.log"
+
+          $arguments = @(
+              "-datadir=`"$data`"",
+              "-staking=0",
+              "-listen=0",
+              "-dnsseed=0",
+              "-discover=0",
+              "-irc=0",
+              "-upnp=0",
+              "-connect=127.0.0.1:1",
+              "-server=0",
+              "-splash=0"
+          )
+
+          $process = Start-Process `
+              -FilePath $gui `
+              -ArgumentList $arguments `
+              -WorkingDirectory $package `
+              -RedirectStandardOutput $stdout `
+              -RedirectStandardError $stderr `
+              -PassThru
+
+          try {
+              $ready = $false
+
+              for ($i = 0; $i -lt 60; $i++) {
+                  Start-Sleep -Seconds 1
+                  $process.Refresh()
+
+                  if ($process.HasExited) {
+                      throw "GUI exited unexpectedly: $($process.ExitCode)"
+                  }
+
+                  if ($process.MainWindowHandle -ne 0 -and
+                      $process.Responding -and
+                      $process.MainWindowTitle -match "XGamecoin") {
+
+                      Write-Host "Window: $($process.MainWindowTitle)"
+                      $ready = $true
+                      break
+                  }
+              }
+
+              if (-not $ready) {
+                  throw "GUI did not create a responsive window"
+              }
+
+              Write-Host "PASS: Native Windows GUI window detected"
+          }
+          finally {
+              $process.Refresh()
+
+              if (-not $process.HasExited) {
+                  $null = $process.CloseMainWindow()
+
+                  if (-not $process.WaitForExit(15000)) {
+                      $process.Kill()
+                      $process.WaitForExit()
+                  }
+              }
+
+              Get-Content $stdout, $stderr -ErrorAction SilentlyContinue
+          }
+
+      - name: Create ZIP and SHA-256 checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $package = "XGamecoin-1.1.0-Windows-11-x86_64"
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          $archive = "dist/$package.zip"
+
+          Compress-Archive -Path $package -DestinationPath $archive -CompressionLevel Optimal
+
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+
+          "$hash  $package.zip" | Set-Content "$archive.sha256" -Encoding ascii
+
+          Get-Content "$archive.sha256"
+
+      - name: Upload standalone Windows package
+        uses: actions/upload-artifact@v6
+        with:
+          name: XGamecoin-Windows-11-x86_64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+            XGamecoin-1.1.0-Windows-11-x86_64/runtime-libraries.txt
+          if-no-files-found: error
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xgamecoin-windows-x86_64-diagnostics
+          path: |
+            bdb-build.log
+            configure.log
+            build.log
+            tests.log
+            package.log
+            *.exe.stdout.log
+            *.exe.stderr.log
+          if-no-files-found: warn
